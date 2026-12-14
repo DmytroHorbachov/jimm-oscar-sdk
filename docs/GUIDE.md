@@ -1,0 +1,489 @@
+# Руководство разработчика
+
+Здесь описан каждый сценарий клиента: что вызвать, что придёт в ответ, какие
+бывают ошибки. Примеры на Rust; для Kotlin и Swift имена те же, только в
+camelCase (`send_message` → `sendMessage`), а UIN — просто число.
+
+- [1. Главная идея](#1-главная-идея)
+- [2. Подключение](#2-подключение)
+- [3. События](#3-события)
+- [4. Статус](#4-статус)
+- [5. Сообщения](#5-сообщения)
+- [6. Контакт-лист](#6-контакт-лист)
+- [7. Авторизация](#7-авторизация)
+- [8. Приватность и игнор](#8-приватность-и-игнор)
+- [9. Поиск и анкеты](#9-поиск-и-анкеты)
+- [10. Свой профиль и пароль](#10-свой-профиль-и-пароль)
+- [11. Аватары](#11-аватары)
+- [12. Обрывы связи](#12-обрывы-связи)
+- [13. Ошибки](#13-ошибки)
+- [14. Kotlin и Swift](#14-kotlin-и-swift)
+- [15. Частые вопросы](#15-частые-вопросы)
+
+## 1. Главная идея
+
+У клиента есть две части:
+
+| Что | Для чего |
+|---|---|
+| `Client` | **команды**: отправить, добавить, удалить. Каждая команда — `async`-метод, который ждёт ответа сервера и возвращает `Result`. |
+| `Events` | **события**: всё, что случилось само (пришло сообщение, контакт вышел в сеть, связь пропала). |
+
+`Client` можно копировать (`clone()`) и отдавать в разные части приложения: все
+копии работают с одним подключением. Блокировок нет: внутри одна задача владеет
+сокетом и контакт-листом, а копии `Client` шлют ей команды.
+
+```text
+ UI / ViewModel ──команды──▶ Client ──▶ [сессия] ◀──▶ сервер OSCAR
+       ▲                                   │
+       └──────────── Events ◀──────────────┘
+```
+
+Правило: **команда вернула `Ok` — сервер подтвердил изменение**. Контакт-лист
+внутри SDK меняется только после подтверждения, поэтому он всегда совпадает с
+сервером.
+
+## 2. Подключение
+
+```rust
+use oscar_client::{Client, Config, Credentials, Status};
+use std::time::Duration;
+
+let config = Config::new("jimm.online", 5190)
+    .with_initial_status(Status::Online)
+    .with_request_timeout(Duration::from_secs(20));
+
+let credentials = Credentials::new("100001".parse()?, "secret");
+let (client, mut events) = Client::connect(config, credentials).await?;
+```
+
+`connect` завершается, когда клиент полностью вошёл: контакт-лист загружен,
+статус выставлен, офлайн-сообщения запрошены. Если пароль неверный, вернётся
+`Error::LoginRefused`.
+
+Настройки `Config`:
+
+| Метод | По умолчанию | Что делает |
+|---|---|---|
+| `with_tls(true)` | выкл. | TLS (нужна фича `tls`) |
+| `with_initial_status(s)` | `Online` | статус сразу после входа |
+| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.1.0» | имя и версия клиента, которые видит сервер |
+| `with_legacy_charset(c)` | `Windows1251` | кодировка старых клиентов (Jimm на J2ME, QIP 2005) |
+| `with_request_timeout(d)` | 20 с | сколько ждать ответа на команду |
+| `with_keepalive_interval(d)` | 60 с | как часто слать пинг |
+| `with_offline_messages(bool)` | вкл. | забирать офлайн-сообщения после входа |
+| `with_reconnect(ReconnectPolicy)` | вкл., 1 с → 1 мин | переподключение, см. [раздел 12](#12-обрывы-связи) |
+
+Пароль в `Credentials` не попадает в логи: `Debug` выводит `***`.
+
+Выход:
+
+```rust
+client.disconnect().await?;   // придёт Event::Disconnected { reason: Requested }
+```
+
+## 3. События
+
+```rust
+use oscar_client::Event;
+
+while let Some(event) = events.recv().await {
+    match event {
+        Event::Connected { uin, status } => {}
+        Event::RosterLoaded(roster) => show_roster(&roster),
+        Event::RosterChanged(roster) => show_roster(&roster),
+        Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
+        Event::MessageReceived(msg) => show_message(&msg),
+        Event::MessageAcked { to } => mark_delivered(to),
+        Event::Typing { uin, state } => show_typing(uin, state),
+        Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
+        Event::AuthorizationReplied { uin, granted, reason } => {}
+        Event::AddedBy { uin } => {}
+        Event::Warned { level } => {}
+        Event::RateLimited => slow_down(),
+        Event::Reconnecting { attempt, delay } => show_banner(),
+        Event::Disconnected { reason } => {}
+        _ => {}  // перечисление может пополняться
+    }
+}
+```
+
+| Событие | Когда приходит |
+|---|---|
+| `Connected` | после входа и после каждого переподключения |
+| `RosterLoaded` | сразу после входа: весь контакт-лист |
+| `RosterChanged` | список изменился: своя команда или изменение с другого устройства |
+| `PresenceChanged` | контакт вошёл, вышел, сменил статус или аватар |
+| `MessageReceived` | новое сообщение; `msg.offline == true` — пришло, пока вы были не в сети |
+| `MessageAcked` | сервер принял ваше сообщение |
+| `Typing` | собеседник печатает, остановился или стёр текст |
+| `AuthorizationRequested` | кто-то хочет добавить вас |
+| `AuthorizationReplied` | ответ на ваш запрос |
+| `AddedBy` | вас добавили в список без запроса |
+| `RateLimited` | вы шлёте слишком часто, сервер начинает тормозить |
+| `Reconnecting` | SDK переподключается, следующая попытка через `delay` |
+| `Disconnected` | связь разорвана; причина в `reason` |
+
+Не делайте в цикле событий долгую работу: пока он стоит, события копятся в
+очереди. Долгие вызовы выносите в `tokio::spawn`.
+
+## 4. Статус
+
+```rust
+client.set_status(Status::Away).await?;
+client.set_status(Status::Invisible).await?;
+client.set_idle(Duration::from_secs(300)).await?;   // «неактивен 5 минут»
+client.set_idle(Duration::ZERO).await?;             // снова активен
+```
+
+Статусы: `Online`, `Away`, `NotAvailable`, `Occupied`, `DoNotDisturb`,
+`FreeForChat`, `Invisible`. Последний выбранный статус сохраняется после
+переподключения.
+
+Статус контакта:
+
+```rust
+use oscar_client::Presence;
+
+match contact.presence {
+    Presence::Offline => "не в сети",
+    Presence::Online(info) => match info.status { /* ... */ },
+}
+```
+
+В `OnlineInfo` также есть `idle` (сколько неактивен), `online_since` и
+`avatar`.
+
+## 5. Сообщения
+
+```rust
+let bob: Uin = "100002".parse()?;
+client.send_message(bob, "Привет 👋").await?;
+```
+
+- `Ok(())` значит, что сервер принял сообщение. Если получатель не в сети,
+  сервер сохранит его как офлайн-сообщение.
+- Текст отправляется в лучшей кодировке: ASCII как есть, остальное UTF-16, так
+  что кириллица и эмодзи доходят без потерь.
+- Длинный текст режьте сами. open-oscar-server объявляет клиентам лимит в 512
+  байт на сообщение; в UTF-16 это около 250 символов кириллицы.
+
+Входящие:
+
+```rust
+Event::MessageReceived(msg) => {
+    msg.from;      // Uin
+    msg.text;      // String, уже раскодирован
+    msg.kind;      // Text | AutoReply | Url
+    msg.sent_at;   // Some(время) для офлайн-сообщений
+    msg.offline;   // true, если сообщение ждало на сервере
+}
+```
+
+Кодировку разбирать не нужно: SDK понимает UTF-16, UTF-8 и cp1251 от старых
+клиентов.
+
+«Печатает…»:
+
+```rust
+use oscar_client::TypingState;
+client.set_typing(bob, TypingState::Typing).await?;
+client.set_typing(bob, TypingState::Stopped).await?;
+```
+
+## 6. Контакт-лист
+
+```rust
+let roster = client.roster().await?;   // снимок, без запроса к серверу
+
+for group in roster.groups() {
+    println!("{} ({})", group.name, group.id);
+    for uin in &group.contacts {
+        let c = roster.contact(*uin).unwrap();
+        println!("  {} {:?}", c.display_name(), c.presence);
+    }
+}
+```
+
+| Действие | Вызов | Ошибки |
+|---|---|---|
+| создать группу | `add_group("Работа") -> u16` | `AlreadyExists` |
+| переименовать группу | `rename_group(id, "Новое")` | `NotFound` |
+| удалить группу | `remove_group(id)` | `NotFound`, `InvalidArgument`, если в группе есть контакты |
+| добавить контакт | `add_contact(uin, group_id, Some("Боб"), "Добавь меня")` | `AlreadyExists`, `NotFound` (нет группы) |
+| удалить контакт | `remove_contact(uin)` | `NotFound` |
+| алиас | `rename_contact(uin, Some("Боб"))`, `None` — убрать | `NotFound` |
+| переместить | `move_contact(uin, group_id)` | `NotFound` |
+
+`add_contact` сам разбирается с авторизацией:
+
+```rust
+use oscar_client::AddContactOutcome;
+
+match client.add_contact(bob, group, None, "Привет, добавь меня").await? {
+    AddContactOutcome::Added => {}
+    AddContactOutcome::AuthorizationRequested => {
+        // контакт в списке с пометкой «ждёт авторизации»,
+        // запрос с текстом уже отправлен
+    }
+}
+```
+
+У такого контакта `awaiting_authorization == true`, пока он не ответит.
+
+## 7. Авторизация
+
+```rust
+// вас просят добавить
+Event::AuthorizationRequested { uin, reason } => {
+    client.respond_authorization(uin, true, "Добро пожаловать").await?;
+    // или false и причина отказа
+}
+
+// ответ на ваш запрос
+Event::AuthorizationReplied { uin, granted, reason } => {}
+```
+
+Другие вызовы:
+
+| Вызов | Что делает |
+|---|---|
+| `request_authorization(uin, "текст")` | повторить запрос |
+| `pre_authorize(uin)` | разрешить заранее, до запроса |
+| `remove_self_from(uin)` | убрать себя из чужого списка |
+| `set_auth_required(true, web_aware)` | требовать авторизацию, чтобы вас добавили |
+
+## 8. Приватность и игнор
+
+```rust
+use oscar_client::{ListKind, PrivacyMode};
+
+client.ignore(spammer).await?;            // сообщения от него не приходят
+client.unignore(spammer).await?;
+
+client.add_to_list(ListKind::Visible, friend).await?;
+client.add_to_list(ListKind::Invisible, boss).await?;
+client.remove_from_list(ListKind::Invisible, boss).await?;
+
+client.set_privacy_mode(PrivacyMode::BlockInvisibleList).await?;
+```
+
+| Режим | Кто вас видит |
+|---|---|
+| `AllowAll` | все |
+| `BlockAll` | никто |
+| `AllowVisibleList` | только видимый список |
+| `BlockInvisibleList` | все, кроме невидимого списка |
+| `AllowContactList` | только контакты |
+
+Текущее состояние: `roster.list(ListKind::Ignore)` и `roster.privacy_mode()`.
+
+## 9. Поиск и анкеты
+
+```rust
+use oscar_client::SearchQuery;
+
+let hits = client.search(SearchQuery::Uin(uin)).await?;
+let hits = client.search(SearchQuery::Email("bob@mail.ru".into())).await?;
+let hits = client.search(SearchQuery::Name {
+    first_name: "Боб".into(),
+    last_name: String::new(),
+    nickname: String::new(),
+}).await?;
+```
+
+Пустой результат — это `Ok(vec![])`, а не ошибка. По e-mail находятся только
+те, кто разрешил его показывать (`publish_email: true` в своей анкете). В `SearchHit` есть ник,
+имена, e-mail, пол, возраст, онлайн ли пользователь и нужна ли авторизация.
+
+Анкеты:
+
+```rust
+let short = client.short_info(uin).await?;     // ник, имя, e-mail
+let full = client.full_profile(uin).await?;    // всё сразу
+full.basic.city; full.more.age; full.work.company; full.notes;
+```
+
+## 10. Свой профиль и пароль
+
+```rust
+use oscar_client::BasicInfo;
+
+let mut basic = client.full_profile(client.uin()).await?.basic;
+basic.nickname = "Алиса".into();
+basic.city = "Киев".into();
+client.update_basic_info(basic).await?;
+
+client.update_more_info(more).await?;    // возраст, пол, день рождения, сайт
+client.update_work_info(work).await?;    // компания, должность
+client.update_notes("Пишу на Rust").await?;
+```
+
+Сначала прочитайте анкету и потом меняйте поля: обновление перезаписывает
+раздел целиком.
+
+Пароль:
+
+```rust
+client.change_password("newpass").await?;
+```
+
+ICQ-сервер принимает пароли длиной от 6 до 8 символов. Новый пароль сразу
+используется для переподключения.
+
+## 11. Аватары
+
+```rust
+let png = std::fs::read("me.png")?;
+let id = client.set_avatar(png).await?;          // JPEG, GIF или PNG, до 64 КБ
+
+// чужой аватар
+if let Presence::Online(info) = &contact.presence {
+    if let Some(avatar) = &info.avatar {
+        let bytes = client.fetch_avatar(contact.uin, avatar).await?;
+        // кешируйте по avatar.hash_hex()
+    }
+}
+```
+
+Смена аватара у контакта приходит как `PresenceChanged` с новым `avatar`.
+
+## 12. Обрывы связи
+
+По умолчанию SDK переподключается сам: через 1 с, 2 с, 4 с и так далее до
+1 минуты, без ограничения попыток.
+
+```text
+Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connected → RosterLoaded
+```
+
+После переподключения SDK заново загружает контакт-лист, восстанавливает статус
+и забирает офлайн-сообщения. Пока связи нет, команды сразу возвращают
+`Error::NotConnected`: покажите пользователю «нет связи» и повторите позже.
+
+`Disconnected` приходит при каждом разрыве. По `reason` видно, будет ли
+переподключение:
+
+| `reason` | Что случилось | Что делать |
+|---|---|---|
+| `Network(_)`, `ServerClosed` | сеть или сервер | ничего, дальше придёт `Reconnecting` |
+| `Requested` | вы вызвали `disconnect()` | ничего |
+| `SignedOnElsewhere` | вход с другого устройства | сообщить пользователю |
+| `LoginRefused` | пароль сменили на другом устройстве | спросить пароль |
+| `GaveUp` | закончились попытки | предложить «переподключиться» |
+
+Свои настройки:
+
+```rust
+use oscar_client::ReconnectPolicy;
+
+let policy = ReconnectPolicy {
+    max_attempts: Some(10),
+    ..ReconnectPolicy::default()
+};
+let config = Config::new(host, port).with_reconnect(policy);
+// без переподключения:
+let config = Config::new(host, port).with_reconnect(ReconnectPolicy::disabled());
+```
+
+На мобильных телефонах при уходе в фон вызовите `disconnect()`, а при возврате
+— снова `connect()`. Push-уведомления о сообщениях шлёт сервер jimm, а не SDK.
+
+## 13. Ошибки
+
+Все методы возвращают `oscar_client::Result<T>`.
+
+| Ошибка | Что значит | Что показать |
+|---|---|---|
+| `LoginRefused(code)` | неверный UIN или пароль, либо блокировка | «Неверный пароль» |
+| `NotFound(what)` | нет такого контакта или группы | обновить список |
+| `AlreadyExists(what)` | уже есть | ничего |
+| `InvalidArgument(msg)` | неверные данные (пустое имя группы и т. п.) | подсказку |
+| `Rejected`, `Server{..}`, `FeedbagRejected(_)` | сервер отказал | «Не удалось» |
+| `Timeout` | сервер не ответил вовремя | «Попробуйте ещё раз» |
+| `NotConnected` | идёт переподключение | «Нет связи» |
+| `Closed` | клиент закрыт | — |
+| `Io`, `Protocol`, `Tls` | сеть или повреждённые данные | «Ошибка сети» |
+
+## 14. Kotlin и Swift
+
+Библиотека одна и та же, обёртку генерирует UniFFI. Сборка описана в
+[BINDINGS.md](BINDINGS.md).
+
+Kotlin:
+
+```kotlin
+import uniffi.jimm_oscar.*
+
+class Listener(private val scope: CoroutineScope) : EventListener {
+    override fun onEvent(event: SdkEvent) {
+        scope.launch(Dispatchers.Main) {
+            when (event) {
+                is SdkEvent.MessageReceived -> chat.add(event.message)
+                is SdkEvent.PresenceChanged -> roster.update(event.uin, event.presence)
+                is SdkEvent.Disconnected -> showOffline(event.reason)
+                else -> {}
+            }
+        }
+    }
+}
+
+val client = JimmClient.connect(
+    ConnectOptions(host = "jimm.online", port = 5190u, uin = 100001u, password = "secret"),
+    Listener(viewModelScope),
+)
+try {
+    client.sendMessage(100002u, "Привет")
+} catch (e: SdkException.NotConnected) {
+    showOffline()
+}
+```
+
+Swift:
+
+```swift
+import jimm_oscar   // имя модуля из jimm_oscarFFI.modulemap
+
+final class Listener: EventListener {
+    func onEvent(event: SdkEvent) {
+        Task { @MainActor in
+            if case let .messageReceived(message) = event {
+                chat.append(message)
+            }
+        }
+    }
+}
+
+let client = try await JimmClient.connect(
+    options: ConnectOptions(host: "jimm.online", port: 5190, uin: 100001, password: "secret"),
+    listener: Listener()
+)
+try await client.sendMessage(to: 100002, text: "Привет")
+```
+
+Отличия от Rust-API:
+
+- UIN — обычное число (`UInt32`), а не тип `Uin`;
+- `onEvent` вызывается в фоновом потоке, поэтому интерфейс обновляйте через
+  главный поток;
+- поиск разбит на три метода: `searchByUin`, `searchByEmail`, `searchByName`;
+- `profile(uin)` возвращает плоскую запись со всеми полями анкеты;
+- игнор — это `addToList(PrivacyList.IGNORE, uin)`.
+
+## 15. Частые вопросы
+
+**Нужно ли хранить контакт-лист в своей базе?**
+Нет, он хранится на сервере. Кешировать можно для быстрого первого экрана, но
+после `RosterLoaded` правдой считается то, что пришло.
+
+**Почему `add_contact` вернул `AuthorizationRequested`, хотя контакт в списке?**
+Так и должно быть: контакт добавлен с пометкой «ждёт авторизации», и ему ушёл
+запрос.
+
+**Можно ли войти одним UIN с двух устройств?**
+Сервер оставит только последнее подключение. Первое получит
+`Disconnected { reason: SignedOnElsewhere }`.
+
+**Работает ли SDK с другими OSCAR-серверами?**
+Да, с любым сервером на open-oscar-server. Возможности jimm (push, история)
+идут через HTTP API jimm и в этот SDK не входят.

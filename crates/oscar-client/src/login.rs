@@ -1,0 +1,207 @@
+//! Sign-on: MD5 login on the auth server, then the BOS handshake.
+//!
+//! ```text
+//! auth server:  hello → ChallengeRequest → LoginRequest → (BOS address, cookie)
+//! BOS server:   hello + cookie → HostOnline → ClientVersions → RateParams
+//!               → ICBM params → status → Feedbag query + use → ClientOnline
+//! ```
+
+use oscar_proto::consts::{bucp, family, oservice};
+use oscar_proto::messages::auth::{
+    self, ChallengeRequest, LoginFailureCode, LoginRequest, LoginResponse,
+};
+use oscar_proto::messages::feedbag::{self, FeedbagReply};
+use oscar_proto::messages::icbm::AddParameters;
+use oscar_proto::messages::locate::SetCapabilities;
+use oscar_proto::messages::oservice::{
+    ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus,
+};
+use oscar_proto::messages::{Incoming, decode};
+use oscar_proto::tlv::{Tlv, TlvList};
+use tracing::debug;
+
+use crate::config::{Config, Credentials};
+use crate::domain::Roster;
+use crate::error::{Error, Result};
+use crate::transport::{self, Connection, RawSnac};
+
+/// A signed-on BOS connection.
+pub(crate) struct Established {
+    pub(crate) conn: Connection,
+    pub(crate) roster: Roster,
+    /// SNACs that arrived during the handshake, to replay in the session.
+    pub(crate) stash: Vec<RawSnac>,
+}
+
+/// Runs the whole sign-on.
+pub(crate) async fn sign_on(
+    config: &Config,
+    credentials: &Credentials,
+    status: u32,
+) -> Result<Established> {
+    let (bos_address, cookie) = authenticate(config, credentials).await?;
+    let (host, port) = split_address(&bos_address, config)?;
+    debug!(%host, port, "connecting to BOS");
+    let stream = transport::connect(&host, port, config.tls, config.connect_timeout).await?;
+    let mut conn = Connection::new(stream);
+    conn.expect_hello().await?;
+    conn.writer
+        .send_signon(
+            &[Tlv::new(bucp::TLV_AUTH_COOKIE, cookie)]
+                .into_iter()
+                .collect(),
+        )
+        .await?;
+    handshake(conn, config, status).await
+}
+
+async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(String, Vec<u8>)> {
+    let stream = transport::connect(
+        &config.host,
+        config.port,
+        config.tls,
+        config.connect_timeout,
+    )
+    .await?;
+    let mut conn = Connection::new(stream);
+    conn.expect_hello().await?;
+    conn.writer.send_signon(&TlvList::new()).await?;
+
+    let screen_name = credentials.uin.to_string();
+    let mut ignored = Vec::new();
+    let reply = conn
+        .request(
+            &ChallengeRequest {
+                screen_name: screen_name.clone(),
+            },
+            &mut ignored,
+        )
+        .await?;
+    let auth_key = match decode(&reply.header, &reply.body, config.legacy_charset)? {
+        Incoming::ChallengeResponse(c) => c.auth_key,
+        Incoming::LoginResponse(LoginResponse::Failure { code, .. }) => {
+            return Err(Error::LoginRefused(LoginFailureCode::from(code)));
+        }
+        Incoming::Error(e) => {
+            return Err(Error::Server {
+                family: e.family,
+                code: e.code,
+            });
+        }
+        _ => return Err(unexpected("challenge")),
+    };
+
+    let login = LoginRequest {
+        screen_name,
+        password_hash: auth::password_hash(credentials.password(), &auth_key),
+        client: config.client.clone(),
+    };
+    let reply = conn.request(&login, &mut ignored).await?;
+    let result = match decode(&reply.header, &reply.body, config.legacy_charset)? {
+        Incoming::LoginResponse(LoginResponse::Success {
+            bos_address,
+            cookie,
+        }) => Ok((bos_address, cookie)),
+        Incoming::LoginResponse(LoginResponse::Failure { code, .. }) => {
+            Err(Error::LoginRefused(LoginFailureCode::from(code)))
+        }
+        Incoming::Error(e) => Err(Error::Server {
+            family: e.family,
+            code: e.code,
+        }),
+        _ => Err(unexpected("login response")),
+    };
+    // the auth connection has done its job
+    let _ = conn.writer.send_signoff().await;
+    result
+}
+
+async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result<Established> {
+    let mut stash = Vec::new();
+    conn.wait_for(
+        |h| h.kind() == (family::OSERVICE, oservice::HOST_ONLINE),
+        &mut stash,
+    )
+    .await?;
+
+    conn.request(&ClientVersions::default(), &mut stash).await?;
+
+    let rates = conn.request(&RateParamsQuery, &mut stash).await?;
+    let class_ids = match decode(&rates.header, &rates.body, config.legacy_charset)? {
+        Incoming::RateParams(p) => p.class_ids,
+        _ => (1..=5).collect(),
+    };
+    let id = conn.next_request_id();
+    conn.writer
+        .send_snac(&RateParamsSubAdd { class_ids }, id)
+        .await?;
+
+    let id = conn.next_request_id();
+    conn.writer.send_snac(&AddParameters::default(), id).await?;
+    // without the UTF-8 capability the server downgrades incoming text
+    let id = conn.next_request_id();
+    conn.writer
+        .send_snac(&SetCapabilities::default(), id)
+        .await?;
+    let id = conn.next_request_id();
+    conn.writer.send_snac(&SetStatus { status }, id).await?;
+
+    let reply = conn.request(&feedbag::Query, &mut stash).await?;
+    let items = match decode(&reply.header, &reply.body, config.legacy_charset)? {
+        Incoming::Feedbag(FeedbagReply { items, .. }) => items,
+        Incoming::Error(e) => {
+            return Err(Error::Server {
+                family: e.family,
+                code: e.code,
+            });
+        }
+        _ => return Err(unexpected("feedbag")),
+    };
+    let id = conn.next_request_id();
+    conn.writer.send_snac(&feedbag::Use, id).await?;
+
+    let id = conn.next_request_id();
+    conn.writer.send_snac(&ClientOnline::default(), id).await?;
+    debug!(items = items.len(), "signed on");
+
+    Ok(Established {
+        conn,
+        roster: Roster::from_items(items),
+        stash,
+    })
+}
+
+/// Splits `host:port`. A BOS address without a port uses the login port.
+fn split_address(address: &str, config: &Config) -> Result<(String, u16)> {
+    match address.rsplit_once(':') {
+        Some((host, port)) => {
+            let port = port.parse().map_err(|_| unexpected("BOS port"))?;
+            Ok((host.to_owned(), port))
+        }
+        None if !address.is_empty() => Ok((address.to_owned(), config.port)),
+        None => Err(unexpected("BOS address")),
+    }
+}
+
+fn unexpected(what: &'static str) -> Error {
+    Error::Protocol(oscar_proto::DecodeError::Malformed(what))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_bos_address() {
+        let config = Config::new("example", 5190);
+        assert_eq!(
+            split_address("10.0.0.1:5191", &config).unwrap(),
+            ("10.0.0.1".into(), 5191)
+        );
+        assert_eq!(
+            split_address("bos.example", &config).unwrap(),
+            ("bos.example".into(), 5190)
+        );
+        assert!(split_address("", &config).is_err());
+    }
+}

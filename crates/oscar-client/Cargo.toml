@@ -1,0 +1,30 @@
+[package]
+name = "oscar-client"
+description = "Async ICQ/OSCAR client: login, contact list, messages, presence, directory, avatars"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# TLS for servers that listen with SSL (e.g. port 5193).
+tls = ["dep:tokio-rustls", "dep:webpki-roots"]
+
+[dependencies]
+oscar-proto.workspace = true
+bytes.workspace = true
+rand.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tokio-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "logging", "tls12"] }
+webpki-roots = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,248 @@
+//! FLAP connections over TCP or TLS.
+
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use oscar_proto::flap::{self, Channel, Frame};
+use oscar_proto::messages::Outgoing;
+use oscar_proto::snac::{self, Header};
+use oscar_proto::tlv::TlvList;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::net::TcpStream;
+
+use crate::error::{Error, Result};
+
+/// A byte stream: plain TCP or TLS.
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Stream for T {}
+
+pub(crate) type BoxStream = Box<dyn Stream>;
+
+/// Opens a TCP (and, if asked, TLS) connection.
+pub(crate) async fn connect(
+    host: &str,
+    port: u16,
+    tls: bool,
+    timeout: Duration,
+) -> Result<BoxStream> {
+    let tcp = tokio::time::timeout(timeout, TcpStream::connect((host, port)))
+        .await
+        .map_err(|_| Error::Timeout)??;
+    tcp.set_nodelay(true)?;
+    if tls {
+        return wrap_tls(host, tcp).await;
+    }
+    Ok(Box::new(tcp))
+}
+
+#[cfg(feature = "tls")]
+async fn wrap_tls(host: &str, tcp: TcpStream) -> Result<BoxStream> {
+    use std::sync::Arc;
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+
+    let roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    // ring cross-compiles to Android and iOS without cmake; aws-lc-rs (the
+    // post-quantum default rustls nudges towards) does not. OSCAR traffic
+    // gains nothing from post-quantum key exchange yet.
+    #[allow(deprecated)]
+    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| Error::Tls(e.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = ServerName::try_from(host.to_owned()).map_err(|e| Error::Tls(e.to_string()))?;
+    let stream = TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .map_err(|e| Error::Tls(e.to_string()))?;
+    Ok(Box::new(stream))
+}
+
+#[cfg(not(feature = "tls"))]
+#[allow(clippy::unused_async)]
+async fn wrap_tls(_: &str, _: TcpStream) -> Result<BoxStream> {
+    Err(Error::Tls("built without the `tls` feature".into()))
+}
+
+/// Reads FLAP frames. Cancel-safe: partial frames stay in the buffer.
+pub(crate) struct FrameReader<R> {
+    reader: R,
+    buf: BytesMut,
+}
+
+impl<R: AsyncRead + Unpin> FrameReader<R> {
+    pub(crate) fn new(reader: R, buf: BytesMut) -> Self {
+        Self { reader, buf }
+    }
+
+    /// Next frame, or `None` on a clean end of stream.
+    pub(crate) async fn next(&mut self) -> Result<Option<Frame>> {
+        loop {
+            if let Some(frame) = Frame::decode(&mut self.buf)? {
+                return Ok(Some(frame));
+            }
+            if self.reader.read_buf(&mut self.buf).await? == 0 {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+/// Writes FLAP frames and numbers them.
+pub(crate) struct FrameWriter<W> {
+    writer: W,
+    sequence: u16,
+    out: BytesMut,
+}
+
+impl<W: AsyncWrite + Unpin> FrameWriter<W> {
+    pub(crate) fn new(writer: W) -> Self {
+        Self {
+            writer,
+            sequence: rand::random::<u16>() & 0x7FFF,
+            out: BytesMut::with_capacity(1024),
+        }
+    }
+
+    pub(crate) async fn send(&mut self, channel: Channel, payload: &[u8]) -> Result<()> {
+        self.out.clear();
+        Frame::encode(channel, self.sequence, payload, &mut self.out);
+        self.sequence = self.sequence.wrapping_add(1);
+        self.writer.write_all(&self.out).await?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn send_signon(&mut self, tlvs: &TlvList) -> Result<()> {
+        self.send(Channel::Signon, &flap::signon_payload(tlvs))
+            .await
+    }
+
+    pub(crate) async fn send_snac<M: Outgoing>(
+        &mut self,
+        message: &M,
+        request_id: u32,
+    ) -> Result<()> {
+        self.send_raw_snac(M::FAMILY, M::SUBTYPE, &message.to_body(), request_id)
+            .await
+    }
+
+    pub(crate) async fn send_raw_snac(
+        &mut self,
+        family: u16,
+        subtype: u16,
+        body: &[u8],
+        request_id: u32,
+    ) -> Result<()> {
+        let payload = snac::encode(Header::new(family, subtype, request_id), body);
+        self.send(Channel::Data, &payload).await
+    }
+
+    pub(crate) async fn send_keepalive(&mut self) -> Result<()> {
+        self.send(Channel::KeepAlive, &[]).await
+    }
+
+    pub(crate) async fn send_signoff(&mut self) -> Result<()> {
+        self.send(Channel::Signoff, &[]).await?;
+        self.writer.shutdown().await?;
+        Ok(())
+    }
+}
+
+/// A SNAC taken off a data frame.
+#[derive(Debug, Clone)]
+pub(crate) struct RawSnac {
+    pub(crate) header: Header,
+    pub(crate) body: Bytes,
+}
+
+impl RawSnac {
+    pub(crate) fn from_frame(frame: &Frame) -> Result<Self> {
+        let (header, body) = snac::decode(&frame.payload)?;
+        let offset = frame.payload.len() - body.len();
+        Ok(Self {
+            header,
+            body: frame.payload.slice(offset..),
+        })
+    }
+}
+
+/// A connection used step by step during login, before it is split for the
+/// session actor.
+pub(crate) struct Connection {
+    pub(crate) reader: FrameReader<ReadHalf<BoxStream>>,
+    pub(crate) writer: FrameWriter<WriteHalf<BoxStream>>,
+    next_request_id: u32,
+}
+
+impl Connection {
+    pub(crate) fn new(stream: BoxStream) -> Self {
+        let (r, w) = tokio::io::split(stream);
+        Self {
+            reader: FrameReader::new(r, BytesMut::with_capacity(4096)),
+            writer: FrameWriter::new(w),
+            next_request_id: 1,
+        }
+    }
+
+    pub(crate) fn next_request_id(&mut self) -> u32 {
+        let id = self.next_request_id;
+        self.next_request_id = (id % 0x7FFF_FFFF) + 1;
+        id
+    }
+
+    /// Reads the server hello (a signon frame).
+    pub(crate) async fn expect_hello(&mut self) -> Result<()> {
+        loop {
+            let frame = self.reader.next().await?.ok_or(Error::NotConnected)?;
+            match frame.channel {
+                Channel::Signon => return Ok(()),
+                Channel::KeepAlive => {}
+                Channel::Signoff => return Err(Error::NotConnected),
+                _ => {
+                    return Err(Error::Protocol(oscar_proto::DecodeError::Malformed(
+                        "expected hello",
+                    )));
+                }
+            }
+        }
+    }
+
+    /// Sends `message` and waits for the SNAC that answers it. SNACs that
+    /// arrive meanwhile are pushed to `stash`.
+    pub(crate) async fn request<M: Outgoing>(
+        &mut self,
+        message: &M,
+        stash: &mut Vec<RawSnac>,
+    ) -> Result<RawSnac> {
+        let id = self.next_request_id();
+        self.writer.send_snac(message, id).await?;
+        self.wait_for(|h| h.request_id == id, stash).await
+    }
+
+    /// Waits for the first SNAC that matches `pred`.
+    pub(crate) async fn wait_for(
+        &mut self,
+        pred: impl Fn(&Header) -> bool,
+        stash: &mut Vec<RawSnac>,
+    ) -> Result<RawSnac> {
+        loop {
+            let frame = self.reader.next().await?.ok_or(Error::NotConnected)?;
+            match frame.channel {
+                Channel::Data => {
+                    let snac = RawSnac::from_frame(&frame)?;
+                    if pred(&snac.header) {
+                        return Ok(snac);
+                    }
+                    stash.push(snac);
+                }
+                Channel::Signoff => return Err(Error::NotConnected),
+                _ => {}
+            }
+        }
+    }
+}

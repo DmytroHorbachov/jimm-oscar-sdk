@@ -1,0 +1,523 @@
+//! The public handle.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use oscar_proto::Status;
+use oscar_proto::consts::{bart as bart_c, icq as icq_c};
+use oscar_proto::messages::bart::DownloadQuery;
+use oscar_proto::messages::feedbag::{
+    PreAuthorize, RemoveMe, RequestAuthorization, RespondAuthorization,
+};
+use oscar_proto::messages::icbm::{SendMessage, Typing, TypingState};
+use oscar_proto::messages::icq::{self, ReplyKind};
+use oscar_proto::messages::oservice::IdleNotification;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::config::{Config, Credentials};
+use crate::domain::{
+    AvatarId, BasicInfo, FullProfile, ListKind, MoreInfo, PrivacyMode, Roster, SearchHit,
+    SearchQuery, ShortInfo, Uin, WorkInfo,
+};
+use crate::error::{Error, Result};
+use crate::event::Events;
+use crate::session::command::{Command, FeedbagOp, FeedbagOutcome, Outbound, Reply};
+use crate::session::{self, supervisor_lock};
+
+/// Result of [`Client::add_contact`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddContactOutcome {
+    /// The contact was added and needs no authorization.
+    Added,
+    /// The contact was added as "awaiting authorization" and a request was
+    /// sent. Their presence stays hidden until they grant it; watch for
+    /// [`crate::Event::AuthorizationReplied`].
+    AuthorizationRequested,
+}
+
+/// A connected ICQ account.
+///
+/// `Client` is a cheap handle: clone it freely and use it from any task. All
+/// methods are `async` and return once the server confirmed the action, or
+/// with an [`Error`]. Server-initiated changes arrive as
+/// [`crate::Event`]s on the [`Events`] stream returned by [`Client::connect`].
+///
+/// The connection closes when [`Client::disconnect`] is called or the last
+/// handle is dropped.
+#[derive(Clone, Debug)]
+pub struct Client {
+    commands: mpsc::Sender<Command>,
+    credentials: Arc<Mutex<Credentials>>,
+    uin: Uin,
+    timeout: Duration,
+    legacy: oscar_proto::LegacyCharset,
+}
+
+impl Client {
+    /// Signs on and returns the client with its event stream.
+    ///
+    /// Fails if the server is unreachable or refuses the password; after this
+    /// returns, network failures are handled by reconnecting in the
+    /// background (see [`crate::ReconnectPolicy`]).
+    pub async fn connect(config: Config, credentials: Credentials) -> Result<(Self, Events)> {
+        let (command_tx, command_rx) = mpsc::channel(256);
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let uin = credentials.uin;
+        let timeout = config.request_timeout;
+        let legacy = config.legacy_charset;
+        let credentials = Arc::new(Mutex::new(credentials));
+        session::spawn(
+            Arc::new(config),
+            Arc::clone(&credentials),
+            command_rx,
+            event_tx,
+        )
+        .await?;
+        let client = Self {
+            commands: command_tx,
+            credentials,
+            uin,
+            timeout,
+            legacy,
+        };
+        Ok((client, Events(event_rx)))
+    }
+
+    /// Own UIN.
+    pub const fn uin(&self) -> Uin {
+        self.uin
+    }
+
+    /// Sends a command and waits for its result.
+    async fn call<T>(&self, make: impl FnOnce(Reply<T>) -> Command) -> Result<T> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(make(tx))
+            .await
+            .map_err(|_| Error::Closed)?;
+        match tokio::time::timeout(self.timeout, rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(Error::Closed),
+            Err(_) => Err(Error::Timeout),
+        }
+    }
+
+    async fn send<M: oscar_proto::messages::Outgoing>(&self, message: &M) -> Result<()> {
+        let out = Outbound::new(message);
+        self.call(|r| Command::Send(out, r)).await
+    }
+
+    async fn feedbag(&self, op: FeedbagOp) -> Result<FeedbagOutcome> {
+        self.call(|r| Command::Feedbag(op, r)).await
+    }
+
+    async fn feedbag_applied(&self, op: FeedbagOp) -> Result<()> {
+        match self.feedbag(op).await? {
+            FeedbagOutcome::Applied { .. } => Ok(()),
+            FeedbagOutcome::AuthorizationRequired => Err(Error::FeedbagRejected(
+                oscar_proto::consts::feedbag::STATUS_AUTH_REQUIRED,
+            )),
+        }
+    }
+
+    async fn icq(&self, request: icq::Request) -> Result<Vec<ReplyKind>> {
+        self.call(|r| Command::Icq(Box::new(request), r)).await
+    }
+
+    // ---- session ----------------------------------------------------------
+
+    /// Signs off. Pending requests fail with [`Error::NotConnected`].
+    pub async fn disconnect(&self) -> Result<()> {
+        match self.call(Command::Disconnect).await {
+            Err(Error::Closed) | Ok(()) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Changes own status.
+    pub async fn set_status(&self, status: Status) -> Result<()> {
+        self.call(|r| Command::SetStatus(status, r)).await
+    }
+
+    /// Reports how long the user has been inactive; `Duration::ZERO` clears it.
+    pub async fn set_idle(&self, idle: Duration) -> Result<()> {
+        let seconds = u32::try_from(idle.as_secs()).unwrap_or(u32::MAX);
+        self.send(&IdleNotification { seconds }).await
+    }
+
+    // ---- messages ---------------------------------------------------------
+
+    /// Sends a text message. If the recipient is offline the server stores
+    /// it. Returns when the server accepted it.
+    pub async fn send_message(&self, to: Uin, text: impl Into<String>) -> Result<()> {
+        let text = text.into();
+        if text.is_empty() {
+            return Err(Error::InvalidArgument("message is empty"));
+        }
+        let message = SendMessage {
+            cookie: rand::random(),
+            to: to.to_string(),
+            text,
+            store_offline: true,
+        };
+        self.call(|r| Command::SendMessage(message, r)).await
+    }
+
+    /// Tells `to` that this user is typing, paused, or stopped.
+    pub async fn set_typing(&self, to: Uin, state: TypingState) -> Result<()> {
+        self.send(&Typing {
+            screen_name: to.to_string(),
+            state,
+        })
+        .await
+    }
+
+    // ---- contact list -----------------------------------------------------
+
+    /// A snapshot of the contact list with current presence.
+    pub async fn roster(&self) -> Result<Roster> {
+        self.call(Command::Roster).await
+    }
+
+    /// Adds a contact to a group.
+    ///
+    /// If the contact requires authorization, the SDK adds them as "awaiting
+    /// authorization" and sends `auth_message` with the request.
+    pub async fn add_contact(
+        &self,
+        uin: Uin,
+        group_id: u16,
+        alias: Option<&str>,
+        auth_message: &str,
+    ) -> Result<AddContactOutcome> {
+        let op = |pending| FeedbagOp::AddContact {
+            uin,
+            group_id,
+            alias: alias.map(str::to_owned),
+            pending,
+        };
+        match self.feedbag(op(false)).await? {
+            FeedbagOutcome::Applied { .. } => Ok(AddContactOutcome::Added),
+            FeedbagOutcome::AuthorizationRequired => {
+                self.feedbag_applied(op(true)).await?;
+                self.request_authorization(uin, auth_message).await?;
+                Ok(AddContactOutcome::AuthorizationRequested)
+            }
+        }
+    }
+
+    /// Removes a contact.
+    pub async fn remove_contact(&self, uin: Uin) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::RemoveContact(uin)).await
+    }
+
+    /// Sets or clears (`None`) a contact's alias.
+    pub async fn rename_contact(&self, uin: Uin, alias: Option<&str>) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::RenameContact {
+            uin,
+            alias: alias.map(str::to_owned),
+        })
+        .await
+    }
+
+    /// Moves a contact to another group.
+    pub async fn move_contact(&self, uin: Uin, group_id: u16) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::MoveContact { uin, group_id })
+            .await
+    }
+
+    /// Creates a group and returns its id.
+    pub async fn add_group(&self, name: &str) -> Result<u16> {
+        match self.feedbag(FeedbagOp::AddGroup(name.to_owned())).await? {
+            FeedbagOutcome::Applied {
+                new_group_id: Some(id),
+            } => Ok(id),
+            _ => Err(Error::Rejected),
+        }
+    }
+
+    /// Renames a group.
+    pub async fn rename_group(&self, id: u16, name: &str) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::RenameGroup {
+            id,
+            name: name.to_owned(),
+        })
+        .await
+    }
+
+    /// Deletes an empty group.
+    pub async fn remove_group(&self, id: u16) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::RemoveGroup(id)).await
+    }
+
+    // ---- authorization ----------------------------------------------------
+
+    /// Asks `uin` to authorize this user.
+    pub async fn request_authorization(&self, uin: Uin, message: &str) -> Result<()> {
+        self.send(&RequestAuthorization {
+            screen_name: uin.to_string(),
+            reason: message.to_owned(),
+        })
+        .await
+    }
+
+    /// Answers an [`crate::Event::AuthorizationRequested`].
+    pub async fn respond_authorization(&self, uin: Uin, grant: bool, message: &str) -> Result<()> {
+        self.send(&RespondAuthorization {
+            screen_name: uin.to_string(),
+            granted: grant,
+            reason: message.to_owned(),
+        })
+        .await
+    }
+
+    /// Authorizes `uin` before they ask.
+    pub async fn pre_authorize(&self, uin: Uin) -> Result<()> {
+        self.send(&PreAuthorize {
+            screen_name: uin.to_string(),
+            message: String::new(),
+        })
+        .await
+    }
+
+    /// Removes this user from `uin`'s contact list.
+    pub async fn remove_self_from(&self, uin: Uin) -> Result<()> {
+        self.send(&RemoveMe {
+            screen_name: uin.to_string(),
+        })
+        .await
+    }
+
+    // ---- privacy ----------------------------------------------------------
+
+    /// Adds `uin` to a privacy list.
+    pub async fn add_to_list(&self, list: ListKind, uin: Uin) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::AddToList(list, uin)).await
+    }
+
+    /// Removes `uin` from a privacy list.
+    pub async fn remove_from_list(&self, list: ListKind, uin: Uin) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::RemoveFromList(list, uin))
+            .await
+    }
+
+    /// Drops all messages from `uin`.
+    pub async fn ignore(&self, uin: Uin) -> Result<()> {
+        self.add_to_list(ListKind::Ignore, uin).await
+    }
+
+    /// Accepts messages from `uin` again.
+    pub async fn unignore(&self, uin: Uin) -> Result<()> {
+        self.remove_from_list(ListKind::Ignore, uin).await
+    }
+
+    /// Sets who may see this user and send messages.
+    pub async fn set_privacy_mode(&self, mode: PrivacyMode) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::SetPrivacy(mode)).await
+    }
+
+    /// Sets whether others need authorization to add this user, and whether
+    /// the status is shown on the web.
+    pub async fn set_auth_required(&self, auth_required: bool, web_aware: bool) -> Result<()> {
+        let replies = self
+            .icq(icq::Request::SetPermissions {
+                auth_required,
+                web_aware,
+            })
+            .await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_PERMISSIONS)
+    }
+
+    // ---- directory and profile --------------------------------------------
+
+    /// Searches the user directory.
+    pub async fn search(&self, query: SearchQuery) -> Result<Vec<SearchHit>> {
+        let request = match query {
+            SearchQuery::Uin(uin) => icq::Request::SearchByUin { uin: uin.get() },
+            SearchQuery::Email(email) => icq::Request::SearchByEmail { email },
+            SearchQuery::Name {
+                first_name,
+                last_name,
+                nickname,
+            } => {
+                if first_name.is_empty() && last_name.is_empty() && nickname.is_empty() {
+                    return Err(Error::InvalidArgument("search needs at least one name"));
+                }
+                icq::Request::SearchByName {
+                    first_name,
+                    last_name,
+                    nickname,
+                }
+            }
+        };
+        let legacy = self.legacy;
+        let mut hits = Vec::new();
+        for reply in self.icq(request).await? {
+            if let ReplyKind::Meta {
+                subtype,
+                status,
+                data,
+            } = reply
+            {
+                if subtype != icq_c::META_REPLY_USER_FOUND
+                    && subtype != icq_c::META_REPLY_LAST_USER_FOUND
+                {
+                    continue;
+                }
+                match status {
+                    icq_c::STATUS_OK => hits.extend(icq::SearchHit::decode(&data, legacy)?),
+                    icq_c::STATUS_FAIL => {}
+                    _ => return Err(Error::Rejected),
+                }
+            }
+        }
+        Ok(hits)
+    }
+
+    /// Nickname, names, e-mail and gender of `uin`.
+    pub async fn short_info(&self, uin: Uin) -> Result<ShortInfo> {
+        let legacy = self.legacy;
+        let replies = self.icq(icq::Request::ShortInfo { uin: uin.get() }).await?;
+        let data = find_meta(&replies, icq_c::META_REPLY_SHORT_INFO)?;
+        Ok(ShortInfo::decode(data, legacy)?)
+    }
+
+    /// Every profile section of `uin`.
+    pub async fn full_profile(&self, uin: Uin) -> Result<FullProfile> {
+        let legacy = self.legacy;
+        let replies = self.icq(icq::Request::FullInfo { uin: uin.get() }).await?;
+        let mut profile = FullProfile::default();
+        let mut found = false;
+        for reply in &replies {
+            let ReplyKind::Meta {
+                subtype,
+                status,
+                data,
+            } = reply
+            else {
+                continue;
+            };
+            if *status != icq_c::STATUS_OK {
+                continue;
+            }
+            match *subtype {
+                icq_c::META_REPLY_BASIC_INFO => {
+                    profile.basic = BasicInfo::decode(data, legacy)?;
+                    found = true;
+                }
+                icq_c::META_REPLY_MORE_INFO => profile.more = MoreInfo::decode(data, legacy)?,
+                icq_c::META_REPLY_WORK_INFO => profile.work = WorkInfo::decode(data, legacy)?,
+                icq_c::META_REPLY_NOTES => profile.notes = icq::decode_notes(data, legacy)?,
+                _ => {}
+            }
+        }
+        if found {
+            Ok(profile)
+        } else {
+            Err(Error::NotFound("user"))
+        }
+    }
+
+    /// Updates the basic section of own profile.
+    pub async fn update_basic_info(&self, info: BasicInfo) -> Result<()> {
+        let replies = self.icq(icq::Request::SetBasicInfo(info)).await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_BASIC_INFO)
+    }
+
+    /// Updates the "more" section of own profile.
+    pub async fn update_more_info(&self, info: MoreInfo) -> Result<()> {
+        let replies = self.icq(icq::Request::SetMoreInfo(info)).await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_MORE_INFO)
+    }
+
+    /// Updates the work section of own profile.
+    pub async fn update_work_info(&self, info: WorkInfo) -> Result<()> {
+        let replies = self.icq(icq::Request::SetWorkInfo(info)).await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_WORK_INFO)
+    }
+
+    /// Updates own "about" notes.
+    pub async fn update_notes(&self, notes: &str) -> Result<()> {
+        let replies = self
+            .icq(icq::Request::SetNotes {
+                notes: notes.to_owned(),
+            })
+            .await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_NOTES)
+    }
+
+    /// Changes the password. Reconnects afterwards use the new one.
+    pub async fn change_password(&self, new_password: &str) -> Result<()> {
+        if new_password.is_empty() {
+            return Err(Error::InvalidArgument("password is empty"));
+        }
+        let replies = self
+            .icq(icq::Request::SetPassword {
+                password: new_password.to_owned(),
+            })
+            .await?;
+        expect_ack(&replies, icq_c::META_REPLY_SET_PASSWORD)?;
+        supervisor_lock(&self.credentials).set_password(new_password.to_owned());
+        Ok(())
+    }
+
+    // ---- avatars ----------------------------------------------------------
+
+    /// Uploads `image` (JPEG, GIF or PNG, up to 64 KiB) and makes it the
+    /// avatar. Returns its id.
+    pub async fn set_avatar(&self, image: Vec<u8>) -> Result<AvatarId> {
+        let id = self
+            .call(|reply| Command::BartUpload {
+                kind: bart_c::TYPE_BUDDY_ICON,
+                data: image,
+                reply,
+            })
+            .await?;
+        self.feedbag_applied(FeedbagOp::SetIcon(id.clone())).await?;
+        Ok(id)
+    }
+
+    /// Downloads the avatar `id` that `uin` advertises (see
+    /// [`crate::OnlineInfo::avatar`]).
+    pub async fn fetch_avatar(&self, uin: Uin, id: &AvatarId) -> Result<Vec<u8>> {
+        let query = DownloadQuery {
+            screen_name: uin.to_string(),
+            id: id.clone(),
+        };
+        self.call(|r| Command::BartDownload(query, r)).await
+    }
+}
+
+fn find_meta(replies: &[ReplyKind], wanted: u16) -> Result<&[u8]> {
+    replies
+        .iter()
+        .find_map(|r| match r {
+            ReplyKind::Meta {
+                subtype,
+                status,
+                data,
+            } if *subtype == wanted => Some((status, data)),
+            _ => None,
+        })
+        .ok_or(Error::NotFound("user"))
+        .and_then(|(&status, data)| {
+            if status == icq_c::STATUS_OK {
+                Ok(data.as_slice())
+            } else {
+                Err(Error::NotFound("user"))
+            }
+        })
+}
+
+fn expect_ack(replies: &[ReplyKind], wanted: u16) -> Result<()> {
+    let status = replies.iter().find_map(|r| match r {
+        ReplyKind::Meta {
+            subtype, status, ..
+        } if *subtype == wanted => Some(*status),
+        _ => None,
+    });
+    match status {
+        Some(icq_c::STATUS_OK) => Ok(()),
+        Some(_) | None => Err(Error::Rejected),
+    }
+}

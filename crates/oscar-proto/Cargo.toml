@@ -1,0 +1,17 @@
+[package]
+name = "oscar-proto"
+description = "Sans-IO codec for the OSCAR (ICQ/AIM) protocol: FLAP, SNAC, TLV and typed messages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytes.workspace = true
+encoding_rs.workspace = true
+md-5.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

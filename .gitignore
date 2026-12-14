@@ -1,0 +1,23 @@
+# Rust build output
+/target/
+**/target/
+
+# Generated foreign-language bindings
+/bindings/
+/out/
+
+# Local server and test data
+*.sqlite
+*.sqlite-journal
+/.oscar-test/
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+
+# Secrets
+.env
+*.env.local

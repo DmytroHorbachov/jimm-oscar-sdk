@@ -1,0 +1,543 @@
+//! End-to-end tests against a real open-oscar-server.
+//!
+//! They are skipped unless `OSCAR_TEST_HOST` is set. Start a disposable server
+//! with test accounts first:
+//!
+//! ```sh
+//! scripts/test-server.sh start
+//! OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
+//!     cargo test -p oscar-client --test live -- --test-threads=1
+//! scripts/test-server.sh stop
+//! ```
+
+use std::time::Duration;
+
+use oscar_client::{
+    AddContactOutcome, BasicInfo, Client, Config, Credentials, Error, Event, Events, ListKind,
+    LoginFailureCode, MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy, SearchQuery,
+    Status, TypingState, Uin, WorkInfo,
+};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A 1x1 transparent GIF.
+const TINY_GIF: &[u8] = &[
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xFF, 0xFF, 0xFF, 0x21, 0xF9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B,
+];
+
+fn server() -> Option<(String, u16)> {
+    let host = std::env::var("OSCAR_TEST_HOST").ok()?;
+    let port = std::env::var("OSCAR_TEST_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(5190);
+    Some((host, port))
+}
+
+fn uin(n: u32) -> Uin {
+    Uin::new(n).unwrap()
+}
+
+fn config((host, port): &(String, u16)) -> Config {
+    Config::new(host.clone(), *port)
+        .with_request_timeout(WAIT)
+        .with_reconnect(ReconnectPolicy::disabled())
+}
+
+async fn login(server: &(String, u16), n: u32, password: &str) -> (Client, Events) {
+    Client::connect(config(server), Credentials::new(uin(n), password))
+        .await
+        .unwrap_or_else(|e| panic!("login {n}: {e}"))
+}
+
+/// Waits for the first event `pick` accepts, skipping the others.
+async fn wait_for<T>(
+    events: &mut Events,
+    what: &str,
+    mut pick: impl FnMut(Event) -> Option<T>,
+) -> T {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let event = tokio::time::timeout_at(deadline, events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+            .unwrap_or_else(|| panic!("event stream closed while waiting for {what}"));
+        if let Some(found) = pick(event) {
+            return found;
+        }
+    }
+}
+
+macro_rules! skip_without_server {
+    () => {
+        match server() {
+            Some(s) => s,
+            None => {
+                eprintln!("OSCAR_TEST_HOST not set; skipping");
+                return;
+            }
+        }
+    };
+}
+
+#[tokio::test]
+async fn wrong_password_is_refused() {
+    let server = skip_without_server!();
+    let result = Client::connect(config(&server), Credentials::new(uin(100_001), "wrong!!")).await;
+    assert!(
+        matches!(
+            result,
+            Err(Error::LoginRefused(
+                LoginFailureCode::InvalidCredentials | LoginFailureCode::InvalidPassword
+            ))
+        ),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn full_scenario() {
+    let server = skip_without_server!();
+    let (alice_uin, bob_uin, carol_uin) = (uin(100_001), uin(100_002), uin(100_003));
+
+    let (alice, mut alice_events) = login(&server, 100_001, "pw100001").await;
+    let (bob, mut bob_events) = login(&server, 100_002, "pw100002").await;
+
+    // -- contact list --------------------------------------------------------
+    let friends = alice.add_group("Friends").await.expect("add group");
+    let roster = alice.roster().await.unwrap();
+    assert!(roster.group(friends).is_some(), "group is in the roster");
+
+    let outcome = alice
+        .add_contact(bob_uin, friends, Some("Bob"), "hi, it's Alice")
+        .await
+        .expect("add contact");
+    if outcome == AddContactOutcome::AuthorizationRequested {
+        let (from, reason) = wait_for(&mut bob_events, "auth request", |e| match e {
+            Event::AuthorizationRequested { uin, reason } => Some((uin, reason)),
+            _ => None,
+        })
+        .await;
+        assert_eq!(from, alice_uin);
+        assert_eq!(reason, "hi, it's Alice");
+        bob.respond_authorization(alice_uin, true, "sure")
+            .await
+            .unwrap();
+        let granted = wait_for(&mut alice_events, "auth reply", |e| match e {
+            Event::AuthorizationReplied { uin, granted, .. } if uin == bob_uin => Some(granted),
+            _ => None,
+        })
+        .await;
+        assert!(granted);
+    }
+    let contact = alice
+        .roster()
+        .await
+        .unwrap()
+        .contact(bob_uin)
+        .expect("bob in roster");
+    assert_eq!(contact.alias.as_deref(), Some("Bob"));
+    assert_eq!(contact.group_id, friends);
+
+    // -- messages ------------------------------------------------------------
+    alice
+        .send_message(bob_uin, "Привет, Bob 👋")
+        .await
+        .expect("send");
+    let message = wait_for(&mut bob_events, "message", |e| match e {
+        Event::MessageReceived(m) if m.from == alice_uin => Some(m),
+        _ => None,
+    })
+    .await;
+    assert_eq!(message.text, "Привет, Bob 👋");
+    assert_eq!(message.kind, MessageKind::Text);
+    assert!(!message.offline);
+
+    bob.send_message(alice_uin, "plain ascii").await.unwrap();
+    let reply = wait_for(&mut alice_events, "reply", |e| match e {
+        Event::MessageReceived(m) if m.from == bob_uin => Some(m.text),
+        _ => None,
+    })
+    .await;
+    assert_eq!(reply, "plain ascii");
+
+    bob.set_typing(alice_uin, TypingState::Typing)
+        .await
+        .unwrap();
+    let typing = wait_for(&mut alice_events, "typing", |e| match e {
+        Event::Typing { uin, state } if uin == bob_uin => Some(state),
+        _ => None,
+    })
+    .await;
+    assert_eq!(typing, TypingState::Typing);
+
+    // -- presence ------------------------------------------------------------
+    bob.set_status(Status::Away).await.unwrap();
+    wait_for(&mut alice_events, "bob away", |e| match e {
+        Event::PresenceChanged { uin, presence }
+            if uin == bob_uin && presence.status() == Some(Status::Away) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        alice
+            .roster()
+            .await
+            .unwrap()
+            .contact(bob_uin)
+            .unwrap()
+            .presence
+            .status(),
+        Some(Status::Away)
+    );
+
+    // -- organize ------------------------------------------------------------
+    alice
+        .rename_contact(bob_uin, Some("Bobby"))
+        .await
+        .expect("rename");
+    let work = alice.add_group("Work").await.unwrap();
+    alice.move_contact(bob_uin, work).await.expect("move");
+    let roster = alice.roster().await.unwrap();
+    let bob_contact = roster.contact(bob_uin).unwrap();
+    assert_eq!(bob_contact.group_id, work);
+    assert_eq!(bob_contact.alias.as_deref(), Some("Bobby"));
+    alice.rename_group(work, "Colleagues").await.unwrap();
+    alice
+        .remove_group(friends)
+        .await
+        .expect("remove empty group");
+    let roster = alice.roster().await.unwrap();
+    assert!(roster.group(friends).is_none());
+    assert_eq!(roster.group(work).unwrap().name, "Colleagues");
+    assert!(matches!(
+        alice.remove_group(work).await,
+        Err(Error::InvalidArgument(_))
+    ));
+
+    // -- privacy -------------------------------------------------------------
+    alice.ignore(carol_uin).await.expect("ignore");
+    assert_eq!(
+        alice.roster().await.unwrap().list(ListKind::Ignore),
+        [carol_uin]
+    );
+    alice.unignore(carol_uin).await.unwrap();
+    assert!(
+        alice
+            .roster()
+            .await
+            .unwrap()
+            .list(ListKind::Ignore)
+            .is_empty()
+    );
+    alice.add_to_list(ListKind::Visible, bob_uin).await.unwrap();
+    alice
+        .set_privacy_mode(PrivacyMode::AllowVisibleList)
+        .await
+        .unwrap();
+    assert_eq!(
+        alice.roster().await.unwrap().privacy_mode(),
+        PrivacyMode::AllowVisibleList
+    );
+    alice.set_privacy_mode(PrivacyMode::AllowAll).await.unwrap();
+    alice
+        .remove_from_list(ListKind::Visible, bob_uin)
+        .await
+        .unwrap();
+
+    // -- directory and profile -----------------------------------------------
+    alice
+        .update_basic_info(BasicInfo {
+            nickname: "Алиса".into(),
+            first_name: "Alice".into(),
+            email: "alice@example.com".into(),
+            ..BasicInfo::default()
+        })
+        .await
+        .expect("update basic info");
+    alice.update_notes("Люблю ICQ").await.expect("update notes");
+
+    let profile = bob.full_profile(alice_uin).await.expect("full profile");
+    assert_eq!(profile.basic.nickname, "Алиса");
+    assert_eq!(profile.basic.first_name, "Alice");
+    assert_eq!(profile.notes, "Люблю ICQ");
+
+    let short = bob.short_info(alice_uin).await.expect("short info");
+    assert_eq!(short.nickname, "Алиса");
+
+    let hits = bob
+        .search(SearchQuery::Uin(alice_uin))
+        .await
+        .expect("search by uin");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].uin, alice_uin.get());
+    assert_eq!(hits[0].nickname, "Алиса");
+
+    let none = bob
+        .search(SearchQuery::Uin(uin(999_999)))
+        .await
+        .expect("empty search");
+    assert!(none.is_empty());
+
+    alice
+        .set_auth_required(true, false)
+        .await
+        .expect("permissions");
+
+    // -- avatar --------------------------------------------------------------
+    let avatar = alice
+        .set_avatar(TINY_GIF.to_vec())
+        .await
+        .expect("set avatar");
+    assert_eq!(
+        alice.roster().await.unwrap().own_avatar(),
+        Some(avatar.clone())
+    );
+    let image = bob
+        .fetch_avatar(alice_uin, &avatar)
+        .await
+        .expect("fetch avatar");
+    assert!(!image.is_empty());
+
+    // -- offline messages ----------------------------------------------------
+    bob.disconnect().await.unwrap();
+    wait_for(&mut alice_events, "bob offline", |e| match e {
+        Event::PresenceChanged { uin, presence } if uin == bob_uin && !presence.is_online() => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    alice
+        .send_message(bob_uin, "пока тебя не было")
+        .await
+        .expect("offline send");
+
+    let (bob, mut bob_events) = login(&server, 100_002, "pw100002").await;
+    let offline = wait_for(&mut bob_events, "offline message", |e| match e {
+        Event::MessageReceived(m) if m.offline && m.from == alice_uin => Some(m),
+        _ => None,
+    })
+    .await;
+    assert_eq!(offline.text, "пока тебя не было");
+    assert!(offline.sent_at.is_some());
+
+    // -- cleanup -------------------------------------------------------------
+    alice.remove_contact(bob_uin).await.expect("remove contact");
+    assert!(alice.roster().await.unwrap().contact(bob_uin).is_none());
+    alice.disconnect().await.unwrap();
+    bob.disconnect().await.unwrap();
+    let _ = carol_uin;
+}
+
+#[tokio::test]
+async fn change_password() {
+    let server = skip_without_server!();
+    let (carol, _events) = login(&server, 100_003, "pw100003").await;
+    carol
+        .change_password("newpw03")
+        .await
+        .expect("change password");
+    carol.disconnect().await.unwrap();
+
+    let (carol, _events) = login(&server, 100_003, "newpw03").await;
+    carol
+        .change_password("pw100003")
+        .await
+        .expect("restore password");
+    carol.disconnect().await.unwrap();
+}
+
+/// Cases `full_scenario` leaves out: the other searches, the remaining profile
+/// sections, idle, invisibility and the smaller authorization calls. Runs as
+/// carol (100003) so it does not disturb alice's contact list.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn extra_cases() {
+    let server = skip_without_server!();
+    let (bob_uin, carol_uin) = (uin(100_002), uin(100_003));
+    let (carol, mut carol_events) = login(&server, 100_003, "pw100003").await;
+    let (bob, mut bob_events) = login(&server, 100_002, "pw100002").await;
+
+    // -- profile sections ----------------------------------------------------
+    carol
+        .update_basic_info(BasicInfo {
+            nickname: "Кэрол".into(),
+            first_name: "Carol".into(),
+            last_name: "Lewis".into(),
+            email: "carol@example.com".into(),
+            // the server finds by e-mail only users who publish it
+            publish_email: true,
+            city: "Київ".into(),
+            ..BasicInfo::default()
+        })
+        .await
+        .expect("basic info");
+    carol
+        .update_more_info(MoreInfo {
+            age: 30,
+            gender: 1,
+            homepage: "https://jimm.online".into(),
+            birth_date: (1995, 6, 15),
+            ..MoreInfo::default()
+        })
+        .await
+        .expect("more info");
+    carol
+        .update_work_info(WorkInfo {
+            company: "Jimm".into(),
+            position: "Разработчик".into(),
+            city: "Lviv".into(),
+            ..WorkInfo::default()
+        })
+        .await
+        .expect("work info");
+
+    let profile = bob.full_profile(carol_uin).await.expect("full profile");
+    assert_eq!(profile.basic.last_name, "Lewis");
+    assert_eq!(profile.basic.city, "Київ");
+    assert_eq!(profile.more.gender, 1);
+    assert_eq!(profile.more.homepage, "https://jimm.online");
+    assert_eq!(profile.more.birth_date, (1995, 6, 15));
+    assert_eq!(profile.work.company, "Jimm");
+    assert_eq!(profile.work.position, "Разработчик");
+
+    // -- searches ------------------------------------------------------------
+    let by_email = bob
+        .search(SearchQuery::Email("carol@example.com".into()))
+        .await
+        .expect("search by email");
+    assert!(
+        by_email.iter().any(|h| h.uin == carol_uin.get()),
+        "{by_email:?}"
+    );
+
+    let by_name = bob
+        .search(SearchQuery::Name {
+            first_name: "Carol".into(),
+            last_name: String::new(),
+            nickname: String::new(),
+        })
+        .await
+        .expect("search by name");
+    assert!(
+        by_name.iter().any(|h| h.uin == carol_uin.get()),
+        "{by_name:?}"
+    );
+
+    let nobody = bob
+        .search(SearchQuery::Email("nobody@example.com".into()))
+        .await
+        .expect("empty search");
+    assert!(nobody.is_empty());
+
+    // -- authorization -------------------------------------------------------
+    bob.pre_authorize(carol_uin).await.expect("pre-authorize");
+    let group = carol.add_group("Work").await.expect("add group");
+    let outcome = carol
+        .add_contact(bob_uin, group, None, "это Кэрол")
+        .await
+        .expect("add contact");
+    if outcome == AddContactOutcome::AuthorizationRequested {
+        let reason = wait_for(&mut bob_events, "auth request", |e| match e {
+            Event::AuthorizationRequested { uin, reason } if uin == carol_uin => Some(reason),
+            _ => None,
+        })
+        .await;
+        assert_eq!(reason, "это Кэрол");
+        bob.respond_authorization(carol_uin, true, "ok")
+            .await
+            .expect("grant");
+        wait_for(&mut carol_events, "auth reply", |e| match e {
+            Event::AuthorizationReplied {
+                uin, granted: true, ..
+            } if uin == bob_uin => Some(()),
+            _ => None,
+        })
+        .await;
+    }
+
+    // -- idle and invisibility -----------------------------------------------
+    bob.set_idle(Duration::from_secs(600)).await.expect("idle");
+    wait_for(&mut carol_events, "bob idle", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.idle.is_some() => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.set_idle(Duration::ZERO).await.expect("not idle");
+
+    bob.set_status(Status::Invisible).await.expect("invisible");
+    wait_for(&mut carol_events, "bob hidden", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Offline,
+        } if uin == bob_uin => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.set_status(Status::Online).await.expect("online");
+    wait_for(&mut carol_events, "bob back", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(_),
+        } if uin == bob_uin => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // -- invisible list ------------------------------------------------------
+    carol
+        .add_to_list(ListKind::Invisible, bob_uin)
+        .await
+        .expect("invisible list");
+    assert_eq!(
+        carol.roster().await.unwrap().list(ListKind::Invisible),
+        vec![bob_uin]
+    );
+    assert!(matches!(
+        carol.add_to_list(ListKind::Invisible, bob_uin).await,
+        Err(Error::AlreadyExists(_))
+    ));
+    carol
+        .remove_from_list(ListKind::Invisible, bob_uin)
+        .await
+        .expect("leave invisible list");
+    assert!(
+        carol
+            .roster()
+            .await
+            .unwrap()
+            .list(ListKind::Invisible)
+            .is_empty()
+    );
+
+    // -- errors --------------------------------------------------------------
+    assert!(matches!(
+        carol.remove_contact(uin(424_242)).await,
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        carol.add_group("Work").await,
+        Err(Error::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        carol.remove_group(group).await,
+        Err(Error::InvalidArgument(_))
+    ));
+
+    // -- cleanup -------------------------------------------------------------
+    bob.remove_self_from(carol_uin).await.expect("remove self");
+    carol.remove_contact(bob_uin).await.ok();
+    carol.remove_group(group).await.expect("remove group");
+    carol.disconnect().await.unwrap();
+    bob.disconnect().await.unwrap();
+}

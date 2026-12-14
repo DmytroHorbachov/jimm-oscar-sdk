@@ -1,0 +1,31 @@
+[package]
+name = "oscar-ffi"
+description = "Kotlin, Swift and Python bindings for oscar-client, generated with UniFFI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "jimm_oscar"
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+tls = ["oscar-client/tls"]
+
+[dependencies]
+oscar-client.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.33", features = ["tokio"] }
+
+[lints]
+workspace = true

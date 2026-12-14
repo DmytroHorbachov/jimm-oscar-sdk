@@ -1,0 +1,886 @@
+//! The session actor: the only owner of the connection and the roster.
+//!
+//! One task runs [`Session::run`]. It reacts to three inputs, one at a time:
+//!
+//! * frames from the server (read by a helper task);
+//! * [`Command`]s from [`crate::Client`] handles;
+//! * the keep-alive timer.
+//!
+//! Because a single task owns all state, there are no locks and no data races:
+//! a command and a server message can never modify the roster concurrently.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use oscar_proto::consts::{feedbag as fb, icbm};
+use oscar_proto::flap::{Channel, Frame};
+use oscar_proto::messages::bart::{BartId, UploadQuery};
+use oscar_proto::messages::feedbag::{
+    self as fbm, Delete, EndCluster, Insert, StartCluster, Update,
+};
+use oscar_proto::messages::icbm::{Content, IncomingMessage};
+use oscar_proto::messages::icq::{self, OfflineMessage, ReplyKind};
+use oscar_proto::messages::oservice::{RateChange, SetStatus};
+use oscar_proto::messages::{Incoming, decode};
+use oscar_proto::{Status, buf::Reader, tlv::TlvList};
+use tokio::io::{ReadHalf, WriteHalf};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tracing::{debug, trace, warn};
+
+use super::command::{Command, FeedbagOp, FeedbagOutcome, Reply};
+use crate::config::Config;
+use crate::domain::{FeedbagChange, Message, MessageKind, Presence, Roster, Uin};
+use crate::error::{Error, Result};
+use crate::event::{DisconnectReason, Event};
+use crate::login::Established;
+use crate::transport::{BoxStream, FrameReader, FrameWriter, RawSnac};
+
+type FrameResult = Result<Option<Frame>>;
+
+/// How a session ended.
+pub(crate) struct SessionEnd {
+    pub(crate) reason: DisconnectReason,
+    pub(crate) status: Status,
+}
+
+enum Pending {
+    MessageAck {
+        to: Uin,
+        reply: Reply<()>,
+    },
+    Icq {
+        collected: Vec<ReplyKind>,
+        reply: Reply<Vec<ReplyKind>>,
+    },
+    OfflineFetch,
+    BartUpload(Reply<BartId>),
+    BartDownload(Reply<Vec<u8>>),
+    Resync,
+}
+
+struct Tracked {
+    pending: Pending,
+    since: Instant,
+}
+
+struct InFlight {
+    request_id: u32,
+    change: FeedbagChange,
+    expected: usize,
+    codes: Vec<u16>,
+    new_group_id: Option<u16>,
+    reply: Reply<FeedbagOutcome>,
+    since: Instant,
+}
+
+pub(crate) struct Session {
+    config: Arc<Config>,
+    uin: Uin,
+    writer: FrameWriter<WriteHalf<BoxStream>>,
+    frames: mpsc::Receiver<FrameResult>,
+    reader_task: JoinHandle<()>,
+    roster: Roster,
+    status: Status,
+    events: mpsc::UnboundedSender<Event>,
+    pending: HashMap<u32, Tracked>,
+    feedbag_queue: VecDeque<(FeedbagOp, Reply<FeedbagOutcome>)>,
+    feedbag_in_flight: Option<InFlight>,
+    stash: Vec<RawSnac>,
+    next_request_id: u32,
+    icq_seq: u16,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.reader_task.abort();
+    }
+}
+
+impl Session {
+    pub(crate) fn new(
+        established: Established,
+        config: Arc<Config>,
+        uin: Uin,
+        status: Status,
+        events: mpsc::UnboundedSender<Event>,
+    ) -> Self {
+        let Established {
+            conn,
+            roster,
+            stash,
+        } = established;
+        let (frames_tx, frames) = mpsc::channel(64);
+        let reader_task = tokio::spawn(read_frames(conn.reader, frames_tx));
+        Self {
+            config,
+            uin,
+            writer: conn.writer,
+            frames,
+            reader_task,
+            roster,
+            status,
+            events,
+            pending: HashMap::new(),
+            feedbag_queue: VecDeque::new(),
+            feedbag_in_flight: None,
+            stash,
+            next_request_id: 0x0001_0000,
+            icq_seq: 1,
+        }
+    }
+
+    pub(crate) async fn run(mut self, commands: &mut mpsc::Receiver<Command>) -> SessionEnd {
+        let reason = self.drive(commands).await;
+        self.fail_everything();
+        SessionEnd {
+            reason,
+            status: self.status,
+        }
+    }
+
+    async fn drive(&mut self, commands: &mut mpsc::Receiver<Command>) -> DisconnectReason {
+        self.emit(Event::Connected {
+            uin: self.uin,
+            status: self.status,
+        });
+        self.emit(Event::RosterLoaded(self.roster.clone()));
+
+        for snac in std::mem::take(&mut self.stash) {
+            if let Err(reason) = self.on_snac(snac).await {
+                return reason;
+            }
+        }
+        if self.config.fetch_offline_messages
+            && let Err(e) = self
+                .send_icq(&icq::Request::OfflineMessages, Pending::OfflineFetch)
+                .await
+        {
+            return network(&e);
+        }
+
+        let period = self.config.keepalive_interval.max(Duration::from_secs(1));
+        let mut keepalive = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+
+        loop {
+            tokio::select! {
+                frame = self.frames.recv() => match frame {
+                    Some(Ok(Some(frame))) => {
+                        if let Err(reason) = self.on_frame(frame).await {
+                            return reason;
+                        }
+                    }
+                    Some(Ok(None)) | None => return DisconnectReason::ServerClosed,
+                    Some(Err(e)) => return network(&e),
+                },
+                command = commands.recv() => match command {
+                    None => {
+                        let _ = self.writer.send_signoff().await;
+                        return DisconnectReason::Requested;
+                    }
+                    Some(Command::Disconnect(reply)) => {
+                        let _ = self.writer.send_signoff().await;
+                        let _ = reply.send(Ok(()));
+                        return DisconnectReason::Requested;
+                    }
+                    Some(command) => {
+                        if let Err(e) = self.on_command(command).await {
+                            return network(&e);
+                        }
+                    }
+                },
+                _ = keepalive.tick() => {
+                    if let Err(e) = self.writer.send_keepalive().await {
+                        return network(&e);
+                    }
+                    if let Err(e) = self.expire_stale().await {
+                        return network(&e);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- server input -----------------------------------------------------
+
+    async fn on_frame(&mut self, frame: Frame) -> Result<(), DisconnectReason> {
+        match frame.channel {
+            Channel::Data => match RawSnac::from_frame(&frame) {
+                Ok(snac) => self.on_snac(snac).await,
+                Err(e) => {
+                    warn!(error = %e, "undecodable SNAC header");
+                    Ok(())
+                }
+            },
+            Channel::Signoff => Err(signoff_reason(&frame.payload)),
+            Channel::Signon | Channel::Error | Channel::KeepAlive => Ok(()),
+        }
+    }
+
+    async fn on_snac(&mut self, snac: RawSnac) -> Result<(), DisconnectReason> {
+        let header = snac.header;
+        let incoming = match decode(&header, &snac.body, self.config.legacy_charset) {
+            Ok(incoming) => incoming,
+            Err(e) => {
+                warn!(family = header.family, subtype = header.subtype, error = %e, "skipping undecodable SNAC");
+                return Ok(());
+            }
+        };
+        self.on_incoming(incoming, header.request_id, header.more_to_come())
+            .await
+            .map_err(|e| network(&e))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn on_incoming(&mut self, incoming: Incoming, request_id: u32, more: bool) -> Result<()> {
+        match incoming {
+            Incoming::Error(e) => self.on_error(request_id, e.family, e.code).await?,
+            Incoming::HostAck(_) => {
+                if let Some(Pending::MessageAck { to, reply }) = self.take_pending(request_id) {
+                    let _ = reply.send(Ok(()));
+                    self.emit(Event::MessageAcked { to });
+                }
+            }
+            Incoming::Message(message) => self.on_message(message),
+            Incoming::Typing(t) => {
+                if let Ok(uin) = t.screen_name.parse() {
+                    self.emit(Event::Typing {
+                        uin,
+                        state: t.state,
+                    });
+                }
+            }
+            Incoming::BuddyArrived(info) => {
+                if let Ok(uin) = info.screen_name.parse() {
+                    self.update_presence(uin, Presence::from_user_info(&info));
+                }
+            }
+            Incoming::BuddyDeparted(info) => {
+                if let Ok(uin) = info.screen_name.parse() {
+                    self.update_presence(uin, Presence::Offline);
+                }
+            }
+            Incoming::Warned(w) => self.emit(Event::Warned { level: w.level }),
+            Incoming::RateChange(RateChange { code, .. }) if code == RateChange::LIMITED => {
+                self.emit(Event::RateLimited);
+            }
+            Incoming::FeedbagStatus(codes) => self.on_feedbag_status(request_id, codes).await?,
+            Incoming::FeedbagInserted(items) | Incoming::FeedbagUpdated(items) => {
+                self.apply_remote(&FeedbagChange {
+                    updates: items,
+                    ..FeedbagChange::default()
+                });
+            }
+            Incoming::FeedbagDeleted(items) => {
+                self.apply_remote(&FeedbagChange {
+                    deletes: items,
+                    ..FeedbagChange::default()
+                });
+            }
+            Incoming::Feedbag(reply) => {
+                if matches!(self.take_pending(request_id), Some(Pending::Resync)) {
+                    self.roster.replace_items(reply.items);
+                    self.emit(Event::RosterChanged(self.roster.clone()));
+                }
+            }
+            Incoming::AuthRequest(r) => {
+                if let Ok(uin) = r.screen_name.parse() {
+                    self.emit(Event::AuthorizationRequested {
+                        uin,
+                        reason: r.reason,
+                    });
+                }
+            }
+            Incoming::AuthReply(r) => {
+                if let Ok(uin) = r.screen_name.parse() {
+                    self.emit(Event::AuthorizationReplied {
+                        uin,
+                        granted: r.granted,
+                        reason: r.reason,
+                    });
+                    if r.granted {
+                        // the server cleared the "awaiting authorization" flag
+                        self.resync().await?;
+                    }
+                }
+            }
+            Incoming::BuddyAdded(b) => {
+                if let Ok(uin) = b.screen_name.parse() {
+                    self.emit(Event::AddedBy { uin });
+                }
+            }
+            Incoming::Icq(reply) => self.on_icq(request_id, reply.kind, more).await?,
+            Incoming::BartUploaded(r) => {
+                if let Some(Pending::BartUpload(reply)) = self.take_pending(request_id) {
+                    let result = if r.code == oscar_proto::messages::bart::UploadReply::SUCCESS {
+                        Ok(r.id)
+                    } else {
+                        Err(Error::Rejected)
+                    };
+                    let _ = reply.send(result);
+                }
+            }
+            Incoming::BartDownloaded(r) => {
+                if let Some(Pending::BartDownload(reply)) = self.take_pending(request_id) {
+                    let _ = reply.send(Ok(r.data));
+                }
+            }
+            other => trace!(?other, "ignored"),
+        }
+        Ok(())
+    }
+
+    async fn on_error(&mut self, request_id: u32, family: u16, code: u16) -> Result<()> {
+        debug!(request_id, family, code, "server error");
+        if self
+            .feedbag_in_flight
+            .as_ref()
+            .is_some_and(|f| f.request_id == request_id)
+        {
+            if let Some(job) = self.feedbag_in_flight.take() {
+                let _ = job.reply.send(Err(Error::Server { family, code }));
+            }
+            self.resync().await?;
+            return self.pump_feedbag().await;
+        }
+        let error = || Error::Server { family, code };
+        match self.take_pending(request_id) {
+            Some(Pending::MessageAck { reply, .. }) => drop(reply.send(Err(error()))),
+            Some(Pending::Icq { reply, .. }) => drop(reply.send(Err(error()))),
+            Some(Pending::BartUpload(reply)) => drop(reply.send(Err(error()))),
+            Some(Pending::BartDownload(reply)) => drop(reply.send(Err(error()))),
+            Some(Pending::OfflineFetch | Pending::Resync) | None => {}
+        }
+        Ok(())
+    }
+
+    fn on_message(&mut self, message: IncomingMessage) {
+        let Ok(from) = message.sender.screen_name.parse::<Uin>() else {
+            return;
+        };
+        let sent_at = message
+            .sent_at
+            .map(|s| UNIX_EPOCH + Duration::from_secs(u64::from(s)));
+        let event = match message.content {
+            Content::Text {
+                text,
+                auto_response,
+            } => Event::MessageReceived(Message {
+                from,
+                text,
+                kind: if auto_response {
+                    MessageKind::AutoReply
+                } else {
+                    MessageKind::Text
+                },
+                sent_at,
+                offline: false,
+            }),
+            Content::Icq { kind, text } => {
+                match icq_message_event(from, kind, text, sent_at, false) {
+                    Some(event) => event,
+                    None => return,
+                }
+            }
+            Content::Rendezvous { .. } | Content::Other { .. } => return,
+        };
+        self.emit(event);
+    }
+
+    async fn on_icq(&mut self, request_id: u32, kind: ReplyKind, more: bool) -> Result<()> {
+        let is_offline_fetch = match self.pending.get(&request_id) {
+            Some(Tracked {
+                pending: Pending::OfflineFetch,
+                ..
+            }) => true,
+            Some(Tracked {
+                pending: Pending::Icq { .. },
+                ..
+            }) => false,
+            _ => return Ok(()),
+        };
+
+        if is_offline_fetch {
+            match kind {
+                ReplyKind::OfflineMessage(m) => self.emit_offline(&m),
+                ReplyKind::OfflineMessagesDone => {
+                    self.pending.remove(&request_id);
+                    // delivered: let the server forget them
+                    let id = self.request_id();
+                    let body = icq::Request::DeleteOfflineMessages
+                        .to_body(self.uin.get(), self.next_icq_seq());
+                    self.writer
+                        .send_raw_snac(icq::Request::FAMILY, icq::Request::SUBTYPE, &body, id)
+                        .await?;
+                }
+                ReplyKind::Meta { .. } | ReplyKind::Other { .. } => {}
+            }
+            return Ok(());
+        }
+
+        let done = match &kind {
+            ReplyKind::OfflineMessagesDone => true,
+            ReplyKind::OfflineMessage(_) => false,
+            _ => !more,
+        };
+        if let Some(Tracked {
+            pending: Pending::Icq { collected, .. },
+            ..
+        }) = self.pending.get_mut(&request_id)
+        {
+            collected.push(kind);
+        }
+        if done && let Some(Pending::Icq { collected, reply }) = self.take_pending(request_id) {
+            let _ = reply.send(Ok(collected));
+        }
+        Ok(())
+    }
+
+    fn emit_offline(&self, m: &OfflineMessage) {
+        let Some(from) = Uin::new(m.sender_uin) else {
+            return;
+        };
+        let (y, mo, d, h, mi) = m.sent;
+        let sent_at = utc_to_system_time(y, mo, d, h, mi);
+        let text = m.text(self.config.legacy_charset);
+        if let Some(event) = icq_message_event(from, m.kind, text, sent_at, true) {
+            self.emit(event);
+        }
+    }
+
+    fn update_presence(&mut self, uin: Uin, presence: Presence) {
+        if self.roster.presence(uin) == presence {
+            return;
+        }
+        self.roster.set_presence(uin, presence.clone());
+        self.emit(Event::PresenceChanged { uin, presence });
+    }
+
+    fn apply_remote(&mut self, change: &FeedbagChange) {
+        self.roster.apply(change);
+        self.emit(Event::RosterChanged(self.roster.clone()));
+    }
+
+    // ---- commands ---------------------------------------------------------
+
+    async fn on_command(&mut self, command: Command) -> Result<()> {
+        match command {
+            Command::Send(out, reply) => {
+                let id = self.request_id();
+                self.writer
+                    .send_raw_snac(out.family, out.subtype, &out.body, id)
+                    .await?;
+                let _ = reply.send(Ok(()));
+            }
+            Command::SendMessage(message, reply) => {
+                let Ok(to) = message.to.parse() else {
+                    let _ = reply.send(Err(Error::InvalidArgument("recipient")));
+                    return Ok(());
+                };
+                let id = self.request_id();
+                self.track(id, Pending::MessageAck { to, reply });
+                self.writer.send_snac(&message, id).await?;
+            }
+            Command::SetStatus(status, reply) => {
+                let id = self.request_id();
+                let wire = status.to_wire(self.config.status_flags);
+                self.writer
+                    .send_snac(&SetStatus { status: wire }, id)
+                    .await?;
+                self.status = status;
+                let _ = reply.send(Ok(()));
+            }
+            Command::Feedbag(op, reply) => {
+                self.feedbag_queue.push_back((op, reply));
+                self.pump_feedbag().await?;
+            }
+            Command::Icq(request, reply) => {
+                let request = *request;
+                self.send_icq(
+                    &request,
+                    Pending::Icq {
+                        collected: Vec::new(),
+                        reply,
+                    },
+                )
+                .await?;
+            }
+            Command::BartUpload { kind, data, reply } => {
+                if data.is_empty() || data.len() > usize::from(u16::MAX) {
+                    let _ =
+                        reply.send(Err(Error::InvalidArgument("image must be 1..=65535 bytes")));
+                    return Ok(());
+                }
+                let id = self.request_id();
+                self.track(id, Pending::BartUpload(reply));
+                self.writer
+                    .send_snac(&UploadQuery { kind, data }, id)
+                    .await?;
+            }
+            Command::BartDownload(query, reply) => {
+                let id = self.request_id();
+                self.track(id, Pending::BartDownload(reply));
+                self.writer.send_snac(&query, id).await?;
+            }
+            Command::Roster(reply) => {
+                let _ = reply.send(Ok(self.roster.clone()));
+            }
+            Command::Disconnect(_) => unreachable!("handled by the run loop"),
+        }
+        Ok(())
+    }
+
+    async fn send_icq(&mut self, request: &icq::Request, pending: Pending) -> Result<()> {
+        let id = self.request_id();
+        let body = request.to_body(self.uin.get(), self.next_icq_seq());
+        self.track(id, pending);
+        self.writer
+            .send_raw_snac(icq::Request::FAMILY, icq::Request::SUBTYPE, &body, id)
+            .await
+    }
+
+    // ---- contact list changes ---------------------------------------------
+
+    /// Starts the next queued change if none is in flight. Changes run one
+    /// at a time so that each is planned against a confirmed roster.
+    async fn pump_feedbag(&mut self) -> Result<()> {
+        while self.feedbag_in_flight.is_none() {
+            let Some((op, reply)) = self.feedbag_queue.pop_front() else {
+                return Ok(());
+            };
+            let (change, new_group_id) = match self.plan(op) {
+                Ok(planned) => planned,
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                    continue;
+                }
+            };
+            let expected = change.operation_count();
+            if expected == 0 {
+                let _ = reply.send(Ok(FeedbagOutcome::Applied { new_group_id }));
+                continue;
+            }
+            let id = self.request_id();
+            self.send_change(&change, id).await?;
+            self.feedbag_in_flight = Some(InFlight {
+                request_id: id,
+                change,
+                expected,
+                codes: Vec::new(),
+                new_group_id,
+                reply,
+                since: Instant::now(),
+            });
+        }
+        Ok(())
+    }
+
+    fn plan(&mut self, op: FeedbagOp) -> Result<(FeedbagChange, Option<u16>)> {
+        let r = &mut self.roster;
+        Ok(match op {
+            FeedbagOp::AddContact {
+                uin,
+                group_id,
+                alias,
+                pending,
+            } => (
+                r.plan_add_contact(uin, group_id, alias.as_deref(), pending)?,
+                None,
+            ),
+            FeedbagOp::RemoveContact(uin) => (r.plan_remove_contact(uin)?, None),
+            FeedbagOp::RenameContact { uin, alias } => {
+                (r.plan_rename_contact(uin, alias.as_deref())?, None)
+            }
+            FeedbagOp::MoveContact { uin, group_id } => (r.plan_move_contact(uin, group_id)?, None),
+            FeedbagOp::AddGroup(name) => {
+                let (change, id) = r.plan_add_group(&name)?;
+                (change, Some(id))
+            }
+            FeedbagOp::RenameGroup { id, name } => (r.plan_rename_group(id, &name)?, None),
+            FeedbagOp::RemoveGroup(id) => (r.plan_remove_group(id)?, None),
+            FeedbagOp::AddToList(kind, uin) => (r.plan_add_to_list(kind, uin)?, None),
+            FeedbagOp::RemoveFromList(kind, uin) => (r.plan_remove_from_list(kind, uin)?, None),
+            FeedbagOp::SetPrivacy(mode) => (r.plan_set_privacy(mode), None),
+            FeedbagOp::SetIcon(id) => (r.plan_set_icon(&id), None),
+        })
+    }
+
+    async fn send_change(&mut self, change: &FeedbagChange, id: u32) -> Result<()> {
+        self.writer.send_snac(&StartCluster, id).await?;
+        if !change.deletes.is_empty() {
+            self.writer
+                .send_snac(&Delete(change.deletes.clone()), id)
+                .await?;
+        }
+        if !change.inserts.is_empty() {
+            self.writer
+                .send_snac(&Insert(change.inserts.clone()), id)
+                .await?;
+        }
+        if !change.updates.is_empty() {
+            self.writer
+                .send_snac(&Update(change.updates.clone()), id)
+                .await?;
+        }
+        self.writer.send_snac(&EndCluster, id).await
+    }
+
+    async fn on_feedbag_status(&mut self, request_id: u32, codes: Vec<u16>) -> Result<()> {
+        let Some(job) = self
+            .feedbag_in_flight
+            .as_mut()
+            .filter(|j| j.request_id == request_id)
+        else {
+            return Ok(());
+        };
+        job.codes.extend(codes);
+        job.expected -= 1;
+        if job.expected > 0 {
+            return Ok(());
+        }
+        let Some(job) = self.feedbag_in_flight.take() else {
+            return Ok(());
+        };
+
+        let failure = job.codes.iter().copied().find(|&c| c != fb::STATUS_OK);
+        match failure {
+            None => {
+                self.roster.apply(&job.change);
+                let _ = job.reply.send(Ok(FeedbagOutcome::Applied {
+                    new_group_id: job.new_group_id,
+                }));
+                self.emit(Event::RosterChanged(self.roster.clone()));
+            }
+            Some(fb::STATUS_AUTH_REQUIRED) => {
+                let _ = job.reply.send(Ok(FeedbagOutcome::AuthorizationRequired));
+            }
+            Some(code) => {
+                let _ = job.reply.send(Err(Error::FeedbagRejected(code)));
+                self.resync().await?;
+            }
+        }
+        self.pump_feedbag().await
+    }
+
+    /// Reloads the roster from the server after a partial failure.
+    async fn resync(&mut self) -> Result<()> {
+        let id = self.request_id();
+        self.track(id, Pending::Resync);
+        self.writer.send_snac(&fbm::Query, id).await
+    }
+
+    // ---- bookkeeping ------------------------------------------------------
+
+    fn request_id(&mut self) -> u32 {
+        let id = self.next_request_id;
+        // stay below 0x8000_0000, which marks server-initiated SNACs
+        self.next_request_id = if id >= 0x7FFF_FFFF {
+            0x0001_0000
+        } else {
+            id + 1
+        };
+        id
+    }
+
+    fn next_icq_seq(&mut self) -> u16 {
+        let seq = self.icq_seq;
+        self.icq_seq = seq.wrapping_add(1).max(1);
+        seq
+    }
+
+    fn track(&mut self, id: u32, pending: Pending) {
+        self.pending.insert(
+            id,
+            Tracked {
+                pending,
+                since: Instant::now(),
+            },
+        );
+    }
+
+    fn take_pending(&mut self, id: u32) -> Option<Pending> {
+        self.pending.remove(&id).map(|t| t.pending)
+    }
+
+    /// Fails requests the server never answered.
+    async fn expire_stale(&mut self) -> Result<()> {
+        let limit = self.config.request_timeout.saturating_mul(2);
+        let stale: Vec<u32> = self
+            .pending
+            .iter()
+            .filter(|(_, t)| t.since.elapsed() > limit)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in stale {
+            if let Some(pending) = self.take_pending(id) {
+                fail_pending(pending, || Error::Timeout);
+            }
+        }
+        if self
+            .feedbag_in_flight
+            .as_ref()
+            .is_some_and(|j| j.since.elapsed() > limit)
+        {
+            if let Some(job) = self.feedbag_in_flight.take() {
+                let _ = job.reply.send(Err(Error::Timeout));
+            }
+            self.resync().await?;
+            self.pump_feedbag().await?;
+        }
+        Ok(())
+    }
+
+    fn fail_everything(&mut self) {
+        for (_, tracked) in self.pending.drain() {
+            fail_pending(tracked.pending, || Error::NotConnected);
+        }
+        if let Some(job) = self.feedbag_in_flight.take() {
+            let _ = job.reply.send(Err(Error::NotConnected));
+        }
+        for (_, reply) in self.feedbag_queue.drain(..) {
+            let _ = reply.send(Err(Error::NotConnected));
+        }
+        self.roster.clear_presence();
+    }
+
+    fn emit(&self, event: Event) {
+        // no receiver: the app dropped the event stream; keep running
+        let _ = self.events.send(event);
+    }
+}
+
+fn fail_pending(pending: Pending, error: impl Fn() -> Error) {
+    match pending {
+        Pending::MessageAck { reply, .. } => drop(reply.send(Err(error()))),
+        Pending::Icq { reply, .. } => drop(reply.send(Err(error()))),
+        Pending::BartUpload(reply) => drop(reply.send(Err(error()))),
+        Pending::BartDownload(reply) => drop(reply.send(Err(error()))),
+        Pending::OfflineFetch | Pending::Resync => {}
+    }
+}
+
+async fn read_frames(mut reader: FrameReader<ReadHalf<BoxStream>>, tx: mpsc::Sender<FrameResult>) {
+    loop {
+        let result = reader.next().await;
+        let last = !matches!(result, Ok(Some(_)));
+        if tx.send(result).await.is_err() || last {
+            return;
+        }
+    }
+}
+
+fn network(error: &Error) -> DisconnectReason {
+    DisconnectReason::Network(error.to_string())
+}
+
+/// Reads the reason code a server puts in a signoff frame.
+fn signoff_reason(payload: &[u8]) -> DisconnectReason {
+    const TLV_DISCONNECT_REASON: u16 = 0x0009;
+    const REASON_OTHER_LOGIN: u16 = 0x0001;
+    let code = TlvList::decode_rest(&mut Reader::new(payload))
+        .ok()
+        .and_then(|t| t.get_u16(TLV_DISCONNECT_REASON));
+    if code == Some(REASON_OTHER_LOGIN) {
+        DisconnectReason::SignedOnElsewhere
+    } else {
+        DisconnectReason::ServerClosed
+    }
+}
+
+/// Maps a channel 4 (ICQ) message to an event.
+fn icq_message_event(
+    from: Uin,
+    kind: u8,
+    text: String,
+    sent_at: Option<SystemTime>,
+    offline: bool,
+) -> Option<Event> {
+    let message = |kind| {
+        Event::MessageReceived(Message {
+            from,
+            text: text.clone(),
+            kind,
+            sent_at,
+            offline,
+        })
+    };
+    Some(match kind {
+        icbm::MSG_TYPE_PLAIN => message(MessageKind::Text),
+        icbm::MSG_TYPE_URL => message(MessageKind::Url),
+        icbm::MSG_TYPE_AUTH_REQ => Event::AuthorizationRequested {
+            uin: from,
+            reason: auth_reason(&text),
+        },
+        icbm::MSG_TYPE_AUTH_OK | icbm::MSG_TYPE_AUTH_DENY => Event::AuthorizationReplied {
+            uin: from,
+            granted: kind == icbm::MSG_TYPE_AUTH_OK,
+            reason: text,
+        },
+        icbm::MSG_TYPE_ADDED => Event::AddedBy { uin: from },
+        _ => return None,
+    })
+}
+
+/// Legacy auth requests pack nick, names and e-mail before the reason,
+/// separated by `0xFE`; the reason is the last field.
+fn auth_reason(text: &str) -> String {
+    text.rsplit('\u{FE}').next().unwrap_or(text).to_owned()
+}
+
+/// Converts a UTC calendar time to [`SystemTime`].
+fn utc_to_system_time(year: u16, month: u8, day: u8, hour: u8, minute: u8) -> Option<SystemTime> {
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // days since 1970-01-01, from Howard Hinnant's `days_from_civil`
+    let (y, m) = if month <= 2 {
+        (i64::from(year) - 1, i64::from(month) + 9)
+    } else {
+        (i64::from(year), i64::from(month) - 3)
+    };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + i64::from(hour) * 3_600 + i64::from(minute) * 60;
+    u64::try_from(secs)
+        .ok()
+        .map(|s| UNIX_EPOCH + Duration::from_secs(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_calendar_time() {
+        let t = utc_to_system_time(2024, 3, 1, 12, 30).unwrap();
+        assert_eq!(
+            t.duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            1_709_296_200
+        );
+        assert!(utc_to_system_time(0, 0, 0, 0, 0).is_none());
+    }
+
+    #[test]
+    fn auth_reason_is_last_field() {
+        assert_eq!(
+            auth_reason("nick\u{FE}first\u{FE}last\u{FE}mail\u{FE}0\u{FE}please"),
+            "please"
+        );
+        assert_eq!(auth_reason("please"), "please");
+    }
+
+    #[test]
+    fn reads_signoff_reason() {
+        let mut w = oscar_proto::buf::Writer::new();
+        oscar_proto::tlv::Tlv::u16(9, 1).encode(&mut w);
+        assert_eq!(
+            signoff_reason(w.as_ref()),
+            DisconnectReason::SignedOnElsewhere
+        );
+        assert_eq!(signoff_reason(&[]), DisconnectReason::ServerClosed);
+    }
+}

@@ -1,0 +1,1082 @@
+//! Foreign-language bindings for `oscar-client`.
+//!
+//! `UniFFI` turns this crate into Kotlin (Android), Swift (iOS, macOS) and
+//! Python packages. The API mirrors [`oscar_client::Client`] with types that
+//! map cleanly to every target: numbers for UINs, records for data, an enum
+//! for events and a callback interface to deliver them.
+//!
+//! ```kotlin
+//! val client = JimmClient.connect(
+//!     ConnectOptions(host = "jimm.online", port = 5190u, uin = 100001u, password = "secret"),
+//!     object : EventListener {
+//!         override fun onEvent(event: SdkEvent) {
+//!             if (event is SdkEvent.MessageReceived) println(event.message.text)
+//!         }
+//!     },
+//! )
+//! client.sendMessage(100002u, "Привет")
+//! ```
+
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use oscar_client as sdk;
+
+uniffi::setup_scaffolding!();
+
+// ---- errors ----------------------------------------------------------------
+
+/// Errors raised by every client method.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[non_exhaustive]
+pub enum SdkError {
+    /// Network failure or server unreachable.
+    #[error("network error: {message}")]
+    Network {
+        /// Details.
+        message: String,
+    },
+    /// Wrong UIN or password, or the account is blocked.
+    #[error("login refused: {reason}")]
+    LoginRefused {
+        /// Reason code, e.g. `InvalidCredentials`.
+        reason: String,
+    },
+    /// The server refused the request.
+    #[error("refused: {message}")]
+    Rejected {
+        /// Details.
+        message: String,
+    },
+    /// The contact, group or user does not exist.
+    #[error("not found: {what}")]
+    NotFound {
+        /// What was not found.
+        what: String,
+    },
+    /// The contact, group or list entry already exists.
+    #[error("already exists: {what}")]
+    AlreadyExists {
+        /// What already exists.
+        what: String,
+    },
+    /// An argument is invalid.
+    #[error("invalid argument: {message}")]
+    InvalidArgument {
+        /// Details.
+        message: String,
+    },
+    /// The server did not answer in time.
+    #[error("timeout")]
+    Timeout,
+    /// The client is reconnecting.
+    #[error("not connected")]
+    NotConnected,
+    /// The client was shut down.
+    #[error("closed")]
+    Closed,
+}
+
+impl From<sdk::Error> for SdkError {
+    fn from(e: sdk::Error) -> Self {
+        use sdk::Error as E;
+        match e {
+            E::LoginRefused(code) => Self::LoginRefused {
+                reason: format!("{code:?}"),
+            },
+            E::NotFound(what) => Self::NotFound { what: what.into() },
+            E::AlreadyExists(what) => Self::AlreadyExists { what: what.into() },
+            E::InvalidArgument(message) => Self::InvalidArgument {
+                message: message.into(),
+            },
+            E::Timeout => Self::Timeout,
+            E::NotConnected => Self::NotConnected,
+            E::Closed => Self::Closed,
+            e @ (E::Server { .. } | E::FeedbagRejected(_) | E::Rejected) => Self::Rejected {
+                message: e.to_string(),
+            },
+            e => Self::Network {
+                message: e.to_string(),
+            },
+        }
+    }
+}
+
+type Result<T> = core::result::Result<T, SdkError>;
+
+fn uin(value: u32) -> Result<sdk::Uin> {
+    sdk::Uin::new(value).ok_or(SdkError::InvalidArgument {
+        message: "UIN must not be 0".into(),
+    })
+}
+
+// ---- plain data --------------------------------------------------------------
+
+/// Online status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OnlineStatus {
+    /// Available.
+    Online,
+    /// Away.
+    Away,
+    /// Not available.
+    NotAvailable,
+    /// Occupied.
+    Occupied,
+    /// Do not disturb.
+    DoNotDisturb,
+    /// Free for chat.
+    FreeForChat,
+    /// Invisible.
+    Invisible,
+}
+
+impl From<sdk::Status> for OnlineStatus {
+    fn from(s: sdk::Status) -> Self {
+        match s {
+            sdk::Status::Online => Self::Online,
+            sdk::Status::Away => Self::Away,
+            sdk::Status::NotAvailable => Self::NotAvailable,
+            sdk::Status::Occupied => Self::Occupied,
+            sdk::Status::DoNotDisturb => Self::DoNotDisturb,
+            sdk::Status::FreeForChat => Self::FreeForChat,
+            sdk::Status::Invisible => Self::Invisible,
+        }
+    }
+}
+
+impl From<OnlineStatus> for sdk::Status {
+    fn from(s: OnlineStatus) -> Self {
+        match s {
+            OnlineStatus::Online => Self::Online,
+            OnlineStatus::Away => Self::Away,
+            OnlineStatus::NotAvailable => Self::NotAvailable,
+            OnlineStatus::Occupied => Self::Occupied,
+            OnlineStatus::DoNotDisturb => Self::DoNotDisturb,
+            OnlineStatus::FreeForChat => Self::FreeForChat,
+            OnlineStatus::Invisible => Self::Invisible,
+        }
+    }
+}
+
+/// Charset of old clients on the server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum LegacyCharset {
+    /// Windows-1251 (Cyrillic).
+    #[default]
+    Windows1251,
+    /// Windows-1252 (Western).
+    Latin1,
+}
+
+/// Connection settings.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ConnectOptions {
+    /// Login server host.
+    pub host: String,
+    /// Login server port.
+    pub port: u16,
+    /// Account.
+    pub uin: u32,
+    /// Password.
+    pub password: String,
+    /// Use TLS (the library must be built with the `tls` feature).
+    #[uniffi(default = false)]
+    pub tls: bool,
+    /// Status after login.
+    #[uniffi(default = None)]
+    pub initial_status: Option<OnlineStatus>,
+    /// Client name shown in logs on the server.
+    #[uniffi(default = None)]
+    pub client_name: Option<String>,
+    /// Charset of old clients.
+    #[uniffi(default = None)]
+    pub legacy_charset: Option<LegacyCharset>,
+    /// Reconnect after network failures.
+    #[uniffi(default = true)]
+    pub auto_reconnect: bool,
+    /// Request timeout in milliseconds.
+    #[uniffi(default = 20000)]
+    pub request_timeout_ms: u64,
+    /// Download offline messages after login.
+    #[uniffi(default = true)]
+    pub fetch_offline_messages: bool,
+}
+
+/// Avatar id: pass it to [`JimmClient::fetch_avatar`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AvatarRef {
+    /// Asset type.
+    pub kind: u16,
+    /// Flags.
+    pub flags: u8,
+    /// MD5 hash.
+    pub hash: Vec<u8>,
+}
+
+impl From<sdk::AvatarId> for AvatarRef {
+    fn from(id: sdk::AvatarId) -> Self {
+        Self {
+            kind: id.kind,
+            flags: id.flags,
+            hash: id.hash,
+        }
+    }
+}
+
+impl From<AvatarRef> for sdk::AvatarId {
+    fn from(a: AvatarRef) -> Self {
+        Self {
+            kind: a.kind,
+            flags: a.flags,
+            hash: a.hash,
+        }
+    }
+}
+
+/// Presence of a contact.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PresenceInfo {
+    /// Online at all.
+    pub online: bool,
+    /// Status when online.
+    pub status: Option<OnlineStatus>,
+    /// Idle seconds.
+    pub idle_seconds: Option<u64>,
+    /// Online since, Unix seconds.
+    pub online_since: Option<u64>,
+    /// Current avatar.
+    pub avatar: Option<AvatarRef>,
+}
+
+impl From<sdk::Presence> for PresenceInfo {
+    fn from(p: sdk::Presence) -> Self {
+        match p {
+            sdk::Presence::Offline => Self {
+                online: false,
+                status: None,
+                idle_seconds: None,
+                online_since: None,
+                avatar: None,
+            },
+            sdk::Presence::Online(info) => Self {
+                online: true,
+                status: Some(info.status.into()),
+                idle_seconds: info.idle.map(|d| d.as_secs()),
+                online_since: info.online_since.and_then(unix_secs),
+                avatar: info.avatar.map(Into::into),
+            },
+        }
+    }
+}
+
+/// A contact.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ContactInfo {
+    /// UIN.
+    pub uin: u32,
+    /// Alias, if set.
+    pub alias: Option<String>,
+    /// Alias or UIN.
+    pub display_name: String,
+    /// Group id.
+    pub group_id: u16,
+    /// Waiting for the contact to authorize.
+    pub awaiting_authorization: bool,
+    /// Presence.
+    pub presence: PresenceInfo,
+}
+
+/// A group.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInfo {
+    /// Id.
+    pub id: u16,
+    /// Title.
+    pub name: String,
+    /// Members in display order.
+    pub contacts: Vec<u32>,
+}
+
+/// Who may see this user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PrivacyMode {
+    /// Everyone.
+    AllowAll,
+    /// No one.
+    BlockAll,
+    /// Visible list only.
+    AllowVisibleList,
+    /// Everyone but the invisible list.
+    BlockInvisibleList,
+    /// Contacts only.
+    AllowContactList,
+}
+
+impl From<sdk::PrivacyMode> for PrivacyMode {
+    fn from(m: sdk::PrivacyMode) -> Self {
+        match m {
+            sdk::PrivacyMode::AllowAll => Self::AllowAll,
+            sdk::PrivacyMode::BlockAll => Self::BlockAll,
+            sdk::PrivacyMode::AllowVisibleList => Self::AllowVisibleList,
+            sdk::PrivacyMode::BlockInvisibleList => Self::BlockInvisibleList,
+            sdk::PrivacyMode::AllowContactList => Self::AllowContactList,
+        }
+    }
+}
+
+impl From<PrivacyMode> for sdk::PrivacyMode {
+    fn from(m: PrivacyMode) -> Self {
+        match m {
+            PrivacyMode::AllowAll => Self::AllowAll,
+            PrivacyMode::BlockAll => Self::BlockAll,
+            PrivacyMode::AllowVisibleList => Self::AllowVisibleList,
+            PrivacyMode::BlockInvisibleList => Self::BlockInvisibleList,
+            PrivacyMode::AllowContactList => Self::AllowContactList,
+        }
+    }
+}
+
+/// A privacy list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PrivacyList {
+    /// Always see this user.
+    Visible,
+    /// Never see this user.
+    Invisible,
+    /// Messages dropped.
+    Ignore,
+}
+
+impl From<PrivacyList> for sdk::ListKind {
+    fn from(l: PrivacyList) -> Self {
+        match l {
+            PrivacyList::Visible => Self::Visible,
+            PrivacyList::Invisible => Self::Invisible,
+            PrivacyList::Ignore => Self::Ignore,
+        }
+    }
+}
+
+/// The contact list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct RosterInfo {
+    /// Groups in display order.
+    pub groups: Vec<GroupInfo>,
+    /// All contacts.
+    pub contacts: Vec<ContactInfo>,
+    /// Visible list.
+    pub visible: Vec<u32>,
+    /// Invisible list.
+    pub invisible: Vec<u32>,
+    /// Ignore list.
+    pub ignored: Vec<u32>,
+    /// Privacy mode.
+    pub privacy_mode: PrivacyMode,
+    /// Own avatar.
+    pub own_avatar: Option<AvatarRef>,
+}
+
+impl From<&sdk::Roster> for RosterInfo {
+    fn from(r: &sdk::Roster) -> Self {
+        let uins = |kind| r.list(kind).into_iter().map(sdk::Uin::get).collect();
+        Self {
+            groups: r
+                .groups()
+                .into_iter()
+                .map(|g| GroupInfo {
+                    id: g.id,
+                    name: g.name,
+                    contacts: g.contacts.into_iter().map(sdk::Uin::get).collect(),
+                })
+                .collect(),
+            contacts: r
+                .contacts()
+                .into_iter()
+                .map(|c| ContactInfo {
+                    uin: c.uin.get(),
+                    display_name: c.display_name(),
+                    alias: c.alias,
+                    group_id: c.group_id,
+                    awaiting_authorization: c.awaiting_authorization,
+                    presence: c.presence.into(),
+                })
+                .collect(),
+            visible: uins(sdk::ListKind::Visible),
+            invisible: uins(sdk::ListKind::Invisible),
+            ignored: uins(sdk::ListKind::Ignore),
+            privacy_mode: r.privacy_mode().into(),
+            own_avatar: r.own_avatar().map(Into::into),
+        }
+    }
+}
+
+/// Kind of message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MessageKind {
+    /// Typed text.
+    Text,
+    /// Automatic reply.
+    AutoReply,
+    /// Link; description and URL separated by the character U+00FE.
+    Url,
+}
+
+/// An incoming message.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MessageInfo {
+    /// Sender.
+    pub sender: u32,
+    /// Text.
+    pub text: String,
+    /// Kind.
+    pub kind: MessageKind,
+    /// Send time, Unix seconds; `None` means now.
+    pub sent_at: Option<u64>,
+    /// Stored on the server while offline.
+    pub offline: bool,
+}
+
+impl From<sdk::Message> for MessageInfo {
+    fn from(m: sdk::Message) -> Self {
+        Self {
+            sender: m.from.get(),
+            text: m.text,
+            kind: match m.kind {
+                sdk::MessageKind::Text => MessageKind::Text,
+                sdk::MessageKind::AutoReply => MessageKind::AutoReply,
+                sdk::MessageKind::Url => MessageKind::Url,
+            },
+            sent_at: m.sent_at.and_then(unix_secs),
+            offline: m.offline,
+        }
+    }
+}
+
+/// Typing state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TypingState {
+    /// Stopped.
+    Stopped,
+    /// Paused.
+    Paused,
+    /// Typing.
+    Typing,
+}
+
+impl From<sdk::TypingState> for TypingState {
+    fn from(t: sdk::TypingState) -> Self {
+        match t {
+            sdk::TypingState::Stopped => Self::Stopped,
+            sdk::TypingState::Paused => Self::Paused,
+            sdk::TypingState::Typing => Self::Typing,
+        }
+    }
+}
+
+impl From<TypingState> for sdk::TypingState {
+    fn from(t: TypingState) -> Self {
+        match t {
+            TypingState::Stopped => Self::Stopped,
+            TypingState::Paused => Self::Paused,
+            TypingState::Typing => Self::Typing,
+        }
+    }
+}
+
+/// Basic profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BasicProfile {
+    /// Nickname.
+    pub nickname: String,
+    /// First name.
+    pub first_name: String,
+    /// Last name.
+    pub last_name: String,
+    /// E-mail.
+    pub email: String,
+    /// City.
+    pub city: String,
+    /// State or region.
+    pub state: String,
+    /// Phone.
+    pub phone: String,
+    /// Mobile phone.
+    pub cell_phone: String,
+    /// Street address.
+    pub address: String,
+    /// Postal code.
+    pub zip: String,
+    /// Telephone country code.
+    pub country_code: u16,
+    /// Show e-mail to others.
+    pub publish_email: bool,
+}
+
+impl From<sdk::BasicInfo> for BasicProfile {
+    fn from(b: sdk::BasicInfo) -> Self {
+        Self {
+            nickname: b.nickname,
+            first_name: b.first_name,
+            last_name: b.last_name,
+            email: b.email,
+            city: b.city,
+            state: b.state,
+            phone: b.phone,
+            cell_phone: b.cell_phone,
+            address: b.address,
+            zip: b.zip,
+            country_code: b.country_code,
+            publish_email: b.publish_email,
+        }
+    }
+}
+
+impl From<BasicProfile> for sdk::BasicInfo {
+    fn from(b: BasicProfile) -> Self {
+        Self {
+            nickname: b.nickname,
+            first_name: b.first_name,
+            last_name: b.last_name,
+            email: b.email,
+            city: b.city,
+            state: b.state,
+            phone: b.phone,
+            cell_phone: b.cell_phone,
+            address: b.address,
+            zip: b.zip,
+            country_code: b.country_code,
+            publish_email: b.publish_email,
+            ..Self::default()
+        }
+    }
+}
+
+/// Every profile section a client usually shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct Profile {
+    /// Basic section.
+    pub basic: BasicProfile,
+    /// Age.
+    pub age: u16,
+    /// 0 unknown, 1 female, 2 male.
+    pub gender: u8,
+    /// Home page.
+    pub homepage: String,
+    /// Birth year, 0 if unset.
+    pub birth_year: u16,
+    /// Birth month.
+    pub birth_month: u8,
+    /// Birth day.
+    pub birth_day: u8,
+    /// Company.
+    pub company: String,
+    /// Position.
+    pub position: String,
+    /// "About me".
+    pub notes: String,
+}
+
+/// A directory search hit.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SearchResult {
+    /// UIN.
+    pub uin: u32,
+    /// Nickname.
+    pub nickname: String,
+    /// First name.
+    pub first_name: String,
+    /// Last name.
+    pub last_name: String,
+    /// E-mail.
+    pub email: String,
+    /// Adding needs authorization.
+    pub auth_required: bool,
+    /// Online now.
+    pub online: bool,
+    /// 0 unknown, 1 female, 2 male.
+    pub gender: u8,
+    /// Age.
+    pub age: u16,
+}
+
+impl From<sdk::SearchHit> for SearchResult {
+    fn from(h: sdk::SearchHit) -> Self {
+        Self {
+            uin: h.uin,
+            nickname: h.nickname,
+            first_name: h.first_name,
+            last_name: h.last_name,
+            email: h.email,
+            auth_required: h.auth_required,
+            online: h.online,
+            gender: h.gender,
+            age: h.age,
+        }
+    }
+}
+
+/// Why the connection ended.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DisconnectReason {
+    /// `disconnect()` was called.
+    Requested,
+    /// Signed on from another device.
+    SignedOnElsewhere,
+    /// Server closed the connection.
+    ServerClosed,
+    /// Network failure.
+    Network {
+        /// Details.
+        message: String,
+    },
+    /// Password refused while reconnecting.
+    LoginRefused,
+    /// Reconnecting failed too many times.
+    GaveUp,
+}
+
+impl From<sdk::DisconnectReason> for DisconnectReason {
+    fn from(r: sdk::DisconnectReason) -> Self {
+        use sdk::DisconnectReason as R;
+        match r {
+            R::SignedOnElsewhere => Self::SignedOnElsewhere,
+            R::ServerClosed => Self::ServerClosed,
+            R::Network(message) => Self::Network { message },
+            R::LoginRefused => Self::LoginRefused,
+            R::GaveUp => Self::GaveUp,
+            _ => Self::Requested,
+        }
+    }
+}
+
+/// Everything the client reports.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum SdkEvent {
+    /// Signed on.
+    Connected {
+        /// Own UIN.
+        uin: u32,
+        /// Status in effect.
+        status: OnlineStatus,
+    },
+    /// Whole contact list after sign-on.
+    RosterLoaded {
+        /// The list.
+        roster: RosterInfo,
+    },
+    /// The contact list changed.
+    RosterChanged {
+        /// The list.
+        roster: RosterInfo,
+    },
+    /// A contact's presence changed.
+    PresenceChanged {
+        /// Who.
+        uin: u32,
+        /// New presence.
+        presence: PresenceInfo,
+    },
+    /// A message arrived.
+    MessageReceived {
+        /// The message.
+        message: MessageInfo,
+    },
+    /// The server accepted a sent message.
+    MessageAcked {
+        /// Recipient.
+        to: u32,
+    },
+    /// Typing notification.
+    Typing {
+        /// Who.
+        uin: u32,
+        /// State.
+        state: TypingState,
+    },
+    /// Someone asks for authorization.
+    AuthorizationRequested {
+        /// Who.
+        uin: u32,
+        /// Their message.
+        reason: String,
+    },
+    /// Answer to this user's authorization request.
+    AuthorizationReplied {
+        /// Who.
+        uin: u32,
+        /// Granted or denied.
+        granted: bool,
+        /// Their message.
+        reason: String,
+    },
+    /// Someone added this user.
+    AddedBy {
+        /// Who.
+        uin: u32,
+    },
+    /// Someone warned this user.
+    Warned {
+        /// New level.
+        level: u16,
+    },
+    /// The server throttles this client.
+    RateLimited,
+    /// The connection ended.
+    Disconnected {
+        /// Why.
+        reason: DisconnectReason,
+    },
+    /// Reconnecting after `delay_ms`.
+    Reconnecting {
+        /// Attempt number.
+        attempt: u32,
+        /// Delay in milliseconds.
+        delay_ms: u64,
+    },
+}
+
+impl SdkEvent {
+    fn from_sdk(event: sdk::Event) -> Option<Self> {
+        use sdk::Event as E;
+        Some(match event {
+            E::Connected { uin, status } => Self::Connected {
+                uin: uin.get(),
+                status: status.into(),
+            },
+            E::RosterLoaded(r) => Self::RosterLoaded {
+                roster: (&r).into(),
+            },
+            E::RosterChanged(r) => Self::RosterChanged {
+                roster: (&r).into(),
+            },
+            E::PresenceChanged { uin, presence } => Self::PresenceChanged {
+                uin: uin.get(),
+                presence: presence.into(),
+            },
+            E::MessageReceived(m) => Self::MessageReceived { message: m.into() },
+            E::MessageAcked { to } => Self::MessageAcked { to: to.get() },
+            E::Typing { uin, state } => Self::Typing {
+                uin: uin.get(),
+                state: state.into(),
+            },
+            E::AuthorizationRequested { uin, reason } => Self::AuthorizationRequested {
+                uin: uin.get(),
+                reason,
+            },
+            E::AuthorizationReplied {
+                uin,
+                granted,
+                reason,
+            } => Self::AuthorizationReplied {
+                uin: uin.get(),
+                granted,
+                reason,
+            },
+            E::AddedBy { uin } => Self::AddedBy { uin: uin.get() },
+            E::Warned { level } => Self::Warned { level },
+            E::RateLimited => Self::RateLimited,
+            E::Disconnected { reason } => Self::Disconnected {
+                reason: reason.into(),
+            },
+            E::Reconnecting { attempt, delay } => Self::Reconnecting {
+                attempt,
+                delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+            },
+            _ => return None,
+        })
+    }
+}
+
+fn unix_secs(t: std::time::SystemTime) -> Option<u64> {
+    t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
+// ---- client ------------------------------------------------------------------
+
+/// Receives events. Called on a background thread: hop to the UI thread
+/// before touching views.
+#[uniffi::export(with_foreign)]
+pub trait EventListener: Send + Sync {
+    /// One event.
+    fn on_event(&self, event: SdkEvent);
+}
+
+/// Result of [`JimmClient::add_contact`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AddContactResult {
+    /// Added.
+    Added,
+    /// Added as "awaiting authorization"; a request was sent.
+    AuthorizationRequested,
+}
+
+/// A connected account.
+#[derive(uniffi::Object)]
+pub struct JimmClient {
+    inner: sdk::Client,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl JimmClient {
+    /// Signs on and starts delivering events to `listener`.
+    #[uniffi::constructor]
+    pub async fn connect(
+        options: ConnectOptions,
+        listener: Arc<dyn EventListener>,
+    ) -> Result<Arc<Self>> {
+        let mut config = sdk::Config::new(options.host, options.port)
+            .with_tls(options.tls)
+            .with_request_timeout(Duration::from_millis(options.request_timeout_ms))
+            .with_offline_messages(options.fetch_offline_messages)
+            .with_legacy_charset(match options.legacy_charset.unwrap_or_default() {
+                LegacyCharset::Windows1251 => sdk::LegacyCharset::Windows1251,
+                LegacyCharset::Latin1 => sdk::LegacyCharset::Latin1,
+            });
+        if let Some(status) = options.initial_status {
+            config = config.with_initial_status(status.into());
+        }
+        if let Some(name) = options.client_name {
+            config = config.with_client(sdk::ClientIdentity {
+                name,
+                ..sdk::ClientIdentity::default()
+            });
+        }
+        if !options.auto_reconnect {
+            config = config.with_reconnect(sdk::ReconnectPolicy::disabled());
+        }
+
+        let credentials = sdk::Credentials::new(uin(options.uin)?, options.password);
+        let (inner, mut events) = sdk::Client::connect(config, credentials).await?;
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                if let Some(event) = SdkEvent::from_sdk(event) {
+                    listener.on_event(event);
+                }
+            }
+        });
+        Ok(Arc::new(Self { inner }))
+    }
+
+    /// Own UIN.
+    pub fn uin(&self) -> u32 {
+        self.inner.uin().get()
+    }
+
+    /// Signs off.
+    pub async fn disconnect(&self) -> Result<()> {
+        Ok(self.inner.disconnect().await?)
+    }
+
+    /// Changes own status.
+    pub async fn set_status(&self, status: OnlineStatus) -> Result<()> {
+        Ok(self.inner.set_status(status.into()).await?)
+    }
+
+    /// Reports idle time; 0 clears it.
+    pub async fn set_idle(&self, seconds: u64) -> Result<()> {
+        Ok(self.inner.set_idle(Duration::from_secs(seconds)).await?)
+    }
+
+    /// Sends a text message.
+    pub async fn send_message(&self, to: u32, text: String) -> Result<()> {
+        Ok(self.inner.send_message(uin(to)?, text).await?)
+    }
+
+    /// Sends a typing notification.
+    pub async fn set_typing(&self, to: u32, state: TypingState) -> Result<()> {
+        Ok(self.inner.set_typing(uin(to)?, state.into()).await?)
+    }
+
+    /// The contact list with presence.
+    pub async fn roster(&self) -> Result<RosterInfo> {
+        Ok((&self.inner.roster().await?).into())
+    }
+
+    /// Adds a contact; requests authorization if needed.
+    pub async fn add_contact(
+        &self,
+        uin_value: u32,
+        group_id: u16,
+        alias: Option<String>,
+        auth_message: String,
+    ) -> Result<AddContactResult> {
+        let outcome = self
+            .inner
+            .add_contact(uin(uin_value)?, group_id, alias.as_deref(), &auth_message)
+            .await?;
+        Ok(match outcome {
+            sdk::AddContactOutcome::Added => AddContactResult::Added,
+            sdk::AddContactOutcome::AuthorizationRequested => {
+                AddContactResult::AuthorizationRequested
+            }
+        })
+    }
+
+    /// Removes a contact.
+    pub async fn remove_contact(&self, uin_value: u32) -> Result<()> {
+        Ok(self.inner.remove_contact(uin(uin_value)?).await?)
+    }
+
+    /// Sets or clears an alias.
+    pub async fn rename_contact(&self, uin_value: u32, alias: Option<String>) -> Result<()> {
+        Ok(self
+            .inner
+            .rename_contact(uin(uin_value)?, alias.as_deref())
+            .await?)
+    }
+
+    /// Moves a contact to another group.
+    pub async fn move_contact(&self, uin_value: u32, group_id: u16) -> Result<()> {
+        Ok(self.inner.move_contact(uin(uin_value)?, group_id).await?)
+    }
+
+    /// Creates a group; returns its id.
+    pub async fn add_group(&self, name: String) -> Result<u16> {
+        Ok(self.inner.add_group(&name).await?)
+    }
+
+    /// Renames a group.
+    pub async fn rename_group(&self, id: u16, name: String) -> Result<()> {
+        Ok(self.inner.rename_group(id, &name).await?)
+    }
+
+    /// Deletes an empty group.
+    pub async fn remove_group(&self, id: u16) -> Result<()> {
+        Ok(self.inner.remove_group(id).await?)
+    }
+
+    /// Asks for authorization.
+    pub async fn request_authorization(&self, uin_value: u32, message: String) -> Result<()> {
+        Ok(self
+            .inner
+            .request_authorization(uin(uin_value)?, &message)
+            .await?)
+    }
+
+    /// Answers an authorization request.
+    pub async fn respond_authorization(
+        &self,
+        uin_value: u32,
+        grant: bool,
+        message: String,
+    ) -> Result<()> {
+        Ok(self
+            .inner
+            .respond_authorization(uin(uin_value)?, grant, &message)
+            .await?)
+    }
+
+    /// Removes this user from someone's contact list.
+    pub async fn remove_self_from(&self, uin_value: u32) -> Result<()> {
+        Ok(self.inner.remove_self_from(uin(uin_value)?).await?)
+    }
+
+    /// Adds a user to a privacy list.
+    pub async fn add_to_list(&self, list: PrivacyList, uin_value: u32) -> Result<()> {
+        Ok(self.inner.add_to_list(list.into(), uin(uin_value)?).await?)
+    }
+
+    /// Removes a user from a privacy list.
+    pub async fn remove_from_list(&self, list: PrivacyList, uin_value: u32) -> Result<()> {
+        Ok(self
+            .inner
+            .remove_from_list(list.into(), uin(uin_value)?)
+            .await?)
+    }
+
+    /// Sets the privacy mode.
+    pub async fn set_privacy_mode(&self, mode: PrivacyMode) -> Result<()> {
+        Ok(self.inner.set_privacy_mode(mode.into()).await?)
+    }
+
+    /// Sets whether others need authorization to add this user.
+    pub async fn set_auth_required(&self, auth_required: bool, web_aware: bool) -> Result<()> {
+        Ok(self
+            .inner
+            .set_auth_required(auth_required, web_aware)
+            .await?)
+    }
+
+    /// Finds a user by UIN.
+    pub async fn search_by_uin(&self, uin_value: u32) -> Result<Vec<SearchResult>> {
+        self.search(sdk::SearchQuery::Uin(uin(uin_value)?)).await
+    }
+
+    /// Finds users by e-mail.
+    pub async fn search_by_email(&self, email: String) -> Result<Vec<SearchResult>> {
+        self.search(sdk::SearchQuery::Email(email)).await
+    }
+
+    /// Finds users by name; empty strings are ignored.
+    pub async fn search_by_name(
+        &self,
+        first_name: String,
+        last_name: String,
+        nickname: String,
+    ) -> Result<Vec<SearchResult>> {
+        self.search(sdk::SearchQuery::Name {
+            first_name,
+            last_name,
+            nickname,
+        })
+        .await
+    }
+
+    /// A user's profile.
+    pub async fn profile(&self, uin_value: u32) -> Result<Profile> {
+        let p = self.inner.full_profile(uin(uin_value)?).await?;
+        Ok(Profile {
+            basic: p.basic.into(),
+            age: p.more.age,
+            gender: p.more.gender,
+            homepage: p.more.homepage,
+            birth_year: p.more.birth_date.0,
+            birth_month: p.more.birth_date.1,
+            birth_day: p.more.birth_date.2,
+            company: p.work.company,
+            position: p.work.position,
+            notes: p.notes,
+        })
+    }
+
+    /// Updates the basic section of own profile.
+    pub async fn update_basic_profile(&self, profile: BasicProfile) -> Result<()> {
+        Ok(self.inner.update_basic_info(profile.into()).await?)
+    }
+
+    /// Updates own "about me".
+    pub async fn update_notes(&self, notes: String) -> Result<()> {
+        Ok(self.inner.update_notes(&notes).await?)
+    }
+
+    /// Changes the password.
+    pub async fn change_password(&self, new_password: String) -> Result<()> {
+        Ok(self.inner.change_password(&new_password).await?)
+    }
+
+    /// Uploads and sets the avatar (JPEG/GIF/PNG, up to 64 KiB).
+    pub async fn set_avatar(&self, image: Vec<u8>) -> Result<AvatarRef> {
+        Ok(self.inner.set_avatar(image).await?.into())
+    }
+
+    /// Downloads an avatar a contact advertises.
+    pub async fn fetch_avatar(&self, uin_value: u32, avatar: AvatarRef) -> Result<Vec<u8>> {
+        Ok(self
+            .inner
+            .fetch_avatar(uin(uin_value)?, &avatar.into())
+            .await?)
+    }
+}
+
+impl JimmClient {
+    async fn search(&self, query: sdk::SearchQuery) -> Result<Vec<SearchResult>> {
+        Ok(self
+            .inner
+            .search(query)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+}

@@ -1,0 +1,105 @@
+//! Messages from [`crate::Client`] handles to the session actor.
+
+use oscar_proto::Status;
+use oscar_proto::messages::Outgoing;
+use oscar_proto::messages::bart::{BartId, DownloadQuery};
+use oscar_proto::messages::icbm::SendMessage;
+use oscar_proto::messages::icq;
+use tokio::sync::oneshot;
+
+use crate::domain::{ListKind, PrivacyMode, Roster, Uin};
+use crate::error::{Error, Result};
+
+/// Where the actor sends the result of a command.
+pub(crate) type Reply<T> = oneshot::Sender<Result<T>>;
+
+/// A SNAC the actor sends without waiting for an answer.
+#[derive(Debug, Clone)]
+pub(crate) struct Outbound {
+    pub(crate) family: u16,
+    pub(crate) subtype: u16,
+    pub(crate) body: Vec<u8>,
+}
+
+impl Outbound {
+    pub(crate) fn new<M: Outgoing>(message: &M) -> Self {
+        Self {
+            family: M::FAMILY,
+            subtype: M::SUBTYPE,
+            body: message.to_body(),
+        }
+    }
+}
+
+/// A contact list change, planned when it reaches the front of the queue.
+#[derive(Debug, Clone)]
+pub(crate) enum FeedbagOp {
+    AddContact {
+        uin: Uin,
+        group_id: u16,
+        alias: Option<String>,
+        pending: bool,
+    },
+    RemoveContact(Uin),
+    RenameContact {
+        uin: Uin,
+        alias: Option<String>,
+    },
+    MoveContact {
+        uin: Uin,
+        group_id: u16,
+    },
+    AddGroup(String),
+    RenameGroup {
+        id: u16,
+        name: String,
+    },
+    RemoveGroup(u16),
+    AddToList(ListKind, Uin),
+    RemoveFromList(ListKind, Uin),
+    SetPrivacy(PrivacyMode),
+    SetIcon(BartId),
+}
+
+/// Result of a contact list change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeedbagOutcome {
+    Applied { new_group_id: Option<u16> },
+    AuthorizationRequired,
+}
+
+pub(crate) enum Command {
+    Send(Outbound, Reply<()>),
+    SendMessage(SendMessage, Reply<()>),
+    SetStatus(Status, Reply<()>),
+    Feedbag(FeedbagOp, Reply<FeedbagOutcome>),
+    Icq(Box<icq::Request>, Reply<Vec<icq::ReplyKind>>),
+    BartUpload {
+        kind: u16,
+        data: Vec<u8>,
+        reply: Reply<BartId>,
+    },
+    BartDownload(DownloadQuery, Reply<Vec<u8>>),
+    Roster(Reply<Roster>),
+    Disconnect(Reply<()>),
+}
+
+impl Command {
+    /// Answers the command with an error without running it.
+    pub(crate) fn fail(self, error: impl Fn() -> Error) {
+        // a dropped receiver means the caller gave up; nothing to do
+        match self {
+            Self::Send(_, r)
+            | Self::SendMessage(_, r)
+            | Self::SetStatus(_, r)
+            | Self::Disconnect(r) => {
+                let _ = r.send(Err(error()));
+            }
+            Self::Feedbag(_, r) => drop(r.send(Err(error()))),
+            Self::Icq(_, r) => drop(r.send(Err(error()))),
+            Self::BartUpload { reply, .. } => drop(reply.send(Err(error()))),
+            Self::BartDownload(_, r) => drop(r.send(Err(error()))),
+            Self::Roster(r) => drop(r.send(Err(error()))),
+        }
+    }
+}
