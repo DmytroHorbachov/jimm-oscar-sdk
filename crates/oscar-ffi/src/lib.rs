@@ -825,6 +825,11 @@ impl JimmClient {
         options: ConnectOptions,
         listener: Arc<dyn EventListener>,
     ) -> Result<Arc<Self>> {
+        if options.request_timeout_ms < 100 {
+            return Err(SdkError::InvalidArgument {
+                message: "request_timeout_ms must be at least 100".into(),
+            });
+        }
         let mut config = sdk::Config::new(options.host, options.port)
             .with_tls(options.tls)
             .with_request_timeout(Duration::from_millis(options.request_timeout_ms))
@@ -848,13 +853,26 @@ impl JimmClient {
 
         let credentials = sdk::Credentials::new(uin(options.uin)?, options.password);
         let (inner, mut events) = sdk::Client::connect(config, credentials).await?;
-        tokio::spawn(async move {
-            while let Some(event) = events.recv().await {
-                if let Some(event) = SdkEvent::from_sdk(event) {
-                    listener.on_event(event);
+        // The listener is foreign code: it may be slow or throw. Its own
+        // thread keeps it off the runtime, so it cannot stall the network.
+        let spawned = std::thread::Builder::new()
+            .name("jimm-oscar-events".into())
+            .spawn(move || {
+                while let Some(event) = events.blocking_recv() {
+                    if let Some(event) = SdkEvent::from_sdk(event) {
+                        // a failing listener loses this event, not the rest
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            listener.on_event(event);
+                        }));
+                    }
                 }
-            }
-        });
+            });
+        if let Err(e) = spawned {
+            let _ = inner.disconnect().await;
+            return Err(SdkError::Network {
+                message: format!("cannot start the event thread: {e}"),
+            });
+        }
         Ok(Arc::new(Self { inner }))
     }
 

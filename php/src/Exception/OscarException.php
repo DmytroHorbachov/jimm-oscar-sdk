@@ -23,6 +23,7 @@ class OscarException extends \RuntimeException
         'timeout' => TimeoutException::class,
         'not_connected' => NotConnectedException::class,
         'closed' => ClosedException::class,
+        'internal' => InternalException::class,
     ];
 
     final public function __construct(

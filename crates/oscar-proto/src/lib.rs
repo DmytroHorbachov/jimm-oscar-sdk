@@ -40,5 +40,5 @@ pub mod status;
 pub mod tlv;
 
 pub use charset::LegacyCharset;
-pub use error::{DecodeError, Result};
+pub use error::{DecodeError, FrameTooLarge, Result};
 pub use status::Status;

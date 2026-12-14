@@ -29,10 +29,30 @@ pub(crate) async fn connect(
         .await
         .map_err(|_| Error::Timeout)??;
     tcp.set_nodelay(true)?;
+    enable_keepalive(&tcp);
     if tls {
         return wrap_tls(host, tcp).await;
     }
     Ok(Box::new(tcp))
+}
+
+/// Lets the kernel notice a dead peer. The server sends nothing on an idle
+/// connection, so without this a link cut by NAT or a mobile network looks
+/// alive until a write times out. Best effort: failure is only logged.
+fn enable_keepalive(tcp: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(60));
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    ))]
+    let keepalive = keepalive
+        .with_interval(Duration::from_secs(10))
+        .with_retries(3);
+    if let Err(e) = socket2::SockRef::from(tcp).set_tcp_keepalive(&keepalive) {
+        tracing::debug!(error = %e, "TCP keepalive not available");
+    }
 }
 
 #[cfg(feature = "tls")]
@@ -86,7 +106,9 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
                 return Ok(Some(frame));
             }
             if self.reader.read_buf(&mut self.buf).await? == 0 {
-                return Ok(None);
+                let legacy = Frame::decode_legacy_signoff(&self.buf);
+                self.buf.clear();
+                return Ok(legacy);
             }
         }
     }
@@ -97,23 +119,38 @@ pub(crate) struct FrameWriter<W> {
     writer: W,
     sequence: u16,
     out: BytesMut,
+    write_timeout: Duration,
 }
 
+/// What [`FrameWriter`] returns for a message too large for one frame. The
+/// session tells it apart from network errors: nothing was sent, so only
+/// the one request fails.
+pub(crate) const TOO_LARGE: &str = "message too large: over 65535 bytes on the wire";
+
 impl<W: AsyncWrite + Unpin> FrameWriter<W> {
-    pub(crate) fn new(writer: W) -> Self {
+    pub(crate) fn new(writer: W, write_timeout: Duration) -> Self {
         Self {
             writer,
             sequence: rand::random::<u16>() & 0x7FFF,
             out: BytesMut::with_capacity(1024),
+            write_timeout,
         }
     }
 
+    /// Sends one frame. A peer that stops reading makes the write block; the
+    /// timeout turns that into an error instead of a hung session.
     pub(crate) async fn send(&mut self, channel: Channel, payload: &[u8]) -> Result<()> {
         self.out.clear();
-        Frame::encode(channel, self.sequence, payload, &mut self.out);
+        Frame::encode(channel, self.sequence, payload, &mut self.out)
+            .map_err(|_| Error::InvalidArgument(TOO_LARGE))?;
         self.sequence = self.sequence.wrapping_add(1);
-        self.writer.write_all(&self.out).await?;
-        self.writer.flush().await?;
+        let write = async {
+            self.writer.write_all(&self.out).await?;
+            self.writer.flush().await
+        };
+        tokio::time::timeout(self.write_timeout, write)
+            .await
+            .map_err(|_| Error::Timeout)??;
         Ok(())
     }
 
@@ -180,11 +217,11 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    pub(crate) fn new(stream: BoxStream) -> Self {
+    pub(crate) fn new(stream: BoxStream, write_timeout: Duration) -> Self {
         let (r, w) = tokio::io::split(stream);
         Self {
             reader: FrameReader::new(r, BytesMut::with_capacity(4096)),
-            writer: FrameWriter::new(w),
+            writer: FrameWriter::new(w, write_timeout),
             next_request_id: 1,
         }
     }
@@ -202,7 +239,7 @@ impl Connection {
             match frame.channel {
                 Channel::Signon => return Ok(()),
                 Channel::KeepAlive => {}
-                Channel::Signoff => return Err(Error::NotConnected),
+                Channel::Signoff => return Err(signoff_error(&frame.payload)),
                 _ => {
                     return Err(Error::Protocol(oscar_proto::DecodeError::Malformed(
                         "expected hello",
@@ -240,9 +277,22 @@ impl Connection {
                     }
                     stash.push(snac);
                 }
-                Channel::Signoff => return Err(Error::NotConnected),
+                Channel::Signoff => return Err(signoff_error(&frame.payload)),
                 _ => {}
             }
         }
+    }
+}
+
+/// The error a signoff frame stands for during login. The server refuses a
+/// login this way, with the code in TLV 8, when the client did not use BUCP
+/// or when it rate-limits the address.
+fn signoff_error(payload: &[u8]) -> Error {
+    let code = TlvList::decode_rest(&mut oscar_proto::buf::Reader::new(payload))
+        .ok()
+        .and_then(|t| t.get_uint(oscar_proto::consts::bucp::TLV_ERROR_SUBCODE));
+    match code {
+        Some(code) => Error::LoginRefused(u16::try_from(code).unwrap_or(u16::MAX).into()),
+        None => Error::NotConnected,
     }
 }

@@ -33,7 +33,7 @@
 //! * A supervisor restarts the actor after network failures.
 //! * The wire format lives in the separate, I/O-free `oscar-proto` crate.
 //!
-//! See `docs/ARCHITECTURE.md` in the repository for the full picture.
+//! See `docs/en/ARCHITECTURE.md` in the repository for the full picture.
 
 mod client;
 mod config;
@@ -44,7 +44,7 @@ mod login;
 mod session;
 mod transport;
 
-pub use client::{AddContactOutcome, Client};
+pub use client::{AddContactOutcome, Client, MAX_MESSAGE_BYTES};
 pub use config::{Config, Credentials, ReconnectPolicy};
 pub use domain::{
     AvatarId, BasicInfo, Contact, FullProfile, Group, InvalidUin, ListKind, Message, MessageKind,

@@ -10,7 +10,7 @@
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::buf::Writer;
-use crate::error::{DecodeError, Result};
+use crate::error::{DecodeError, FrameTooLarge, Result};
 use crate::tlv::TlvList;
 
 /// Byte that starts every FLAP frame (`*`).
@@ -18,6 +18,9 @@ pub const START_MARKER: u8 = 0x2A;
 
 /// Size of the FLAP header.
 pub const HEADER_LEN: usize = 6;
+
+/// Largest payload one frame can carry.
+pub const MAX_PAYLOAD: usize = u16::MAX as usize;
 
 /// FLAP channel: what kind of payload the frame carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,20 +92,40 @@ impl Frame {
         }))
     }
 
-    /// Writes a frame into `dst`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `payload` is longer than 65535 bytes. Every message this
-    /// crate builds is far smaller.
-    pub fn encode(channel: Channel, sequence: u16, payload: &[u8], dst: &mut BytesMut) {
-        let len = u16::try_from(payload.len()).expect("FLAP payload exceeds 65535 bytes");
+    /// Writes a frame into `dst`, or leaves `dst` untouched if `payload` is
+    /// longer than [`MAX_PAYLOAD`].
+    pub fn encode(
+        channel: Channel,
+        sequence: u16,
+        payload: &[u8],
+        dst: &mut BytesMut,
+    ) -> Result<(), FrameTooLarge> {
+        let len = u16::try_from(payload.len()).map_err(|_| FrameTooLarge {
+            len: payload.len(),
+            max: MAX_PAYLOAD,
+        })?;
         dst.reserve(HEADER_LEN + payload.len());
         dst.put_u8(START_MARKER);
         dst.put_u8(channel as u8);
         dst.put_u16(sequence);
         dst.put_u16(len);
         dst.put_slice(payload);
+        Ok(())
+    }
+
+    /// Recognises the short signoff that servers send to clients without
+    /// multi-connection support: header without a length field, then the
+    /// connection closes. Call it with what is left in the buffer at end of
+    /// stream.
+    pub fn decode_legacy_signoff(rest: &[u8]) -> Option<Self> {
+        match *rest {
+            [START_MARKER, 4, a, b] => Some(Self {
+                channel: Channel::Signoff,
+                sequence: u16::from_be_bytes([a, b]),
+                payload: Bytes::new(),
+            }),
+            _ => None,
+        }
     }
 }
 
@@ -121,7 +144,7 @@ mod tests {
     #[test]
     fn waits_for_a_whole_frame() {
         let mut out = BytesMut::new();
-        Frame::encode(Channel::Data, 7, b"abc", &mut out);
+        Frame::encode(Channel::Data, 7, b"abc", &mut out).unwrap();
         let mut partial = BytesMut::from(&out[..5]);
         assert_eq!(Frame::decode(&mut partial).unwrap(), None);
         assert_eq!(partial.len(), 5);
@@ -131,6 +154,29 @@ mod tests {
         assert_eq!(frame.sequence, 7);
         assert_eq!(&frame.payload[..], b"abc");
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn refuses_oversized_payload() {
+        let mut out = BytesMut::new();
+        let big = vec![0; MAX_PAYLOAD + 1];
+        assert_eq!(
+            Frame::encode(Channel::Data, 0, &big, &mut out),
+            Err(FrameTooLarge {
+                len: MAX_PAYLOAD + 1,
+                max: MAX_PAYLOAD
+            })
+        );
+        assert!(out.is_empty());
+        Frame::encode(Channel::Data, 0, &big[1..], &mut out).unwrap();
+    }
+
+    #[test]
+    fn reads_legacy_signoff() {
+        let frame = Frame::decode_legacy_signoff(&[0x2A, 4, 0, 9]).unwrap();
+        assert_eq!(frame.channel, Channel::Signoff);
+        assert_eq!(frame.sequence, 9);
+        assert!(Frame::decode_legacy_signoff(&[0x2A, 2, 0, 9]).is_none());
     }
 
     #[test]

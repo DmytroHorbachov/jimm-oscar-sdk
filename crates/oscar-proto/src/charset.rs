@@ -47,6 +47,36 @@ impl LegacyCharset {
     }
 }
 
+/// Separator between the fields of ICQ URL and authorization messages.
+pub const FIELD_SEPARATOR: char = '\u{FE}';
+
+/// Decodes the text of an ICQ (channel 4 or offline) message of `kind`.
+///
+/// URL and authorization messages hold several fields separated by the byte
+/// `0xFE`. The fields are split before decoding, because in Windows-1251 that
+/// byte is the letter "ю", and joined with [`FIELD_SEPARATOR`]. Plain text is
+/// decoded whole, so "ю" in it stays a letter.
+pub fn decode_icq_text(kind: u8, bytes: &[u8], legacy: LegacyCharset) -> String {
+    use crate::consts::icbm::{
+        MSG_TYPE_AUTH_DENY, MSG_TYPE_AUTH_OK, MSG_TYPE_AUTH_REQ, MSG_TYPE_URL,
+    };
+    if !matches!(
+        kind,
+        MSG_TYPE_URL | MSG_TYPE_AUTH_REQ | MSG_TYPE_AUTH_DENY | MSG_TYPE_AUTH_OK
+    ) {
+        return legacy.decode(bytes);
+    }
+    let bytes = trim_nul(bytes);
+    let mut text = String::new();
+    for (i, field) in bytes.split(|&b| b == 0xFE).enumerate() {
+        if i > 0 {
+            text.push(FIELD_SEPARATOR);
+        }
+        text.push_str(&legacy.decode(field));
+    }
+    text
+}
+
 /// Decodes message text given its ICBM charset tag.
 pub fn decode_message(charset: u16, bytes: &[u8], legacy: LegacyCharset) -> String {
     if charset == ENCODING_UNICODE {
@@ -82,6 +112,21 @@ fn trim_nul(bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splits_icq_fields_before_decoding() {
+        use crate::consts::icbm::{MSG_TYPE_PLAIN, MSG_TYPE_URL};
+        // "сайт" 0xFE "http://x", Windows-1251; 0xFE alone is "ю" there
+        let url = b"\xF1\xE0\xE9\xF2\xFEhttp://x";
+        assert_eq!(
+            decode_icq_text(MSG_TYPE_URL, url, LegacyCharset::Windows1251),
+            "сайт\u{FE}http://x"
+        );
+        assert_eq!(
+            decode_icq_text(MSG_TYPE_PLAIN, b"\xFE", LegacyCharset::Windows1251),
+            "ю"
+        );
+    }
 
     #[test]
     fn utf8_is_kept() {

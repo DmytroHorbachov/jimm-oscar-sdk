@@ -1,18 +1,28 @@
 //! Keeps a session alive: runs it, and after a network failure signs on again
 //! with exponential backoff, keeping the status the user had.
 
+use std::future::Future;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use oscar_proto::Status;
+use oscar_proto::messages::auth::LoginFailureCode;
 use tokio::sync::mpsc;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
-use super::actor::Session;
+use super::actor::{Session, SessionEnd};
 use super::command::Command;
 use crate::config::{Config, Credentials};
 use crate::error::{Error, Result};
 use crate::event::{DisconnectReason, Event};
-use crate::login;
+use crate::login::{self, Established};
+
+/// How long to wait after the server rate-limited our logins. Its limiter
+/// gives back one login per minute.
+const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(65);
 
 /// Signs on and starts the supervisor task. Fails if the first sign-on fails,
 /// so that wrong passwords surface immediately.
@@ -45,7 +55,19 @@ async fn supervise(
     events: mpsc::UnboundedSender<Event>,
 ) {
     loop {
-        let end = session.run(&mut commands).await;
+        let status = session.status();
+        // A bug in the session must not kill the client silently: callers
+        // would only ever see `Closed`. Report it and sign on afresh.
+        let end = match CatchUnwind(Box::pin(session.run(&mut commands))).await {
+            Ok(end) => end,
+            Err(message) => {
+                error!(%message, "session panicked");
+                SessionEnd {
+                    reason: DisconnectReason::Network(format!("internal error: {message}")),
+                    status,
+                }
+            }
+        };
         info!(reason = ?end.reason, "session ended");
         let retry = end.reason.allows_reconnect() && config.reconnect.enabled;
         let _ = events.send(Event::Disconnected { reason: end.reason });
@@ -59,8 +81,35 @@ async fn supervise(
     }
 }
 
+/// What to do with a command that arrives while there is no session.
+enum Interrupt {
+    Continue,
+    Stop,
+}
+
+/// Answers a command received between sessions: everything fails with
+/// [`Error::NotConnected`] at once, except a disconnect, which stops
+/// reconnecting.
+fn between_sessions(command: Option<Command>, events: &mpsc::UnboundedSender<Event>) -> Interrupt {
+    match command {
+        None => Interrupt::Stop,
+        Some(Command::Disconnect(reply)) => {
+            let _ = reply.send(Ok(()));
+            let _ = events.send(Event::Disconnected {
+                reason: DisconnectReason::Requested,
+            });
+            Interrupt::Stop
+        }
+        Some(command) => {
+            command.fail(|| Error::NotConnected);
+            Interrupt::Continue
+        }
+    }
+}
+
 /// Tries to sign on again until it works, the policy gives up, or the user
-/// disconnects. Commands sent meanwhile fail with [`Error::NotConnected`].
+/// disconnects. Commands sent meanwhile, also during a sign-on attempt, fail
+/// at once with [`Error::NotConnected`].
 async fn reconnect(
     config: &Arc<Config>,
     credentials: &Arc<Mutex<Credentials>>,
@@ -70,6 +119,7 @@ async fn reconnect(
 ) -> Option<Session> {
     let policy = config.reconnect;
     let mut attempt = 0;
+    let mut extra_pause = Duration::ZERO;
     loop {
         attempt += 1;
         if policy.max_attempts.is_some_and(|max| attempt > max) {
@@ -78,7 +128,7 @@ async fn reconnect(
             });
             return None;
         }
-        let delay = policy.delay(attempt);
+        let delay = policy.delay(attempt).max(extra_pause);
         let _ = events.send(Event::Reconnecting { attempt, delay });
 
         let sleep = tokio::time::sleep(delay);
@@ -86,20 +136,29 @@ async fn reconnect(
         loop {
             tokio::select! {
                 () = &mut sleep => break,
-                command = commands.recv() => match command {
-                    None => return None,
-                    Some(Command::Disconnect(reply)) => {
-                        let _ = reply.send(Ok(()));
-                        let _ = events.send(Event::Disconnected { reason: DisconnectReason::Requested });
+                command = commands.recv() => {
+                    if let Interrupt::Stop = between_sessions(command, events) {
                         return None;
                     }
-                    Some(command) => command.fail(|| Error::NotConnected),
-                },
+                }
             }
         }
 
         let snapshot = lock(credentials).clone();
-        match login::sign_on(config, &snapshot, status.to_wire(config.status_flags)).await {
+        let sign_on = login::sign_on(config, &snapshot, status.to_wire(config.status_flags));
+        tokio::pin!(sign_on);
+        let result: Result<Established> = loop {
+            tokio::select! {
+                result = &mut sign_on => break result,
+                command = commands.recv() => {
+                    if let Interrupt::Stop = between_sessions(command, events) {
+                        return None;
+                    }
+                }
+            }
+        };
+        extra_pause = Duration::ZERO;
+        match result {
             Ok(established) => {
                 return Some(Session::new(
                     established,
@@ -108,6 +167,10 @@ async fn reconnect(
                     status,
                     events.clone(),
                 ));
+            }
+            Err(Error::LoginRefused(LoginFailureCode::RateLimited)) => {
+                warn!(attempt, "login rate-limited; waiting before the next try");
+                extra_pause = RATE_LIMIT_PAUSE;
             }
             Err(Error::LoginRefused(code)) => {
                 warn!(?code, "password refused while reconnecting");
@@ -121,10 +184,44 @@ async fn reconnect(
     }
 }
 
+/// Runs a future and turns a panic inside it into an error with the panic
+/// message.
+struct CatchUnwind<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for CatchUnwind<F> {
+    type Output = Result<F::Output, String>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let inner = &mut self.get_mut().0;
+        match catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(cx))) {
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(payload) => Poll::Ready(Err(payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".to_owned()))),
+        }
+    }
+}
+
 pub(crate) fn lock(credentials: &Mutex<Credentials>) -> std::sync::MutexGuard<'_, Credentials> {
     // a poisoned lock only means another thread panicked mid-update of a
     // plain value; the data is still usable
     credentials
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn catches_a_panic() {
+        let ok = CatchUnwind(Box::pin(async { 1 })).await;
+        assert_eq!(ok, Ok(1));
+        let failed = CatchUnwind(Box::pin(async { panic!("boom") })).await;
+        assert_eq!(failed, Err::<(), _>("boom".to_owned()));
+    }
 }

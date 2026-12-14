@@ -11,12 +11,16 @@
  * invalid_argument, timeout, not_connected, closed, internal.
  *
  * Calls block the calling thread. Events queue in the background between
- * jimm_poll() calls. Methods and JSON shapes: docs/PHP.md.
+ * jimm_poll() calls. Methods and JSON shapes: docs/en/PHP.md.
  */
 #ifndef JIMM_OSCAR_H
 #define JIMM_OSCAR_H
 
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Signs on. options: {"host","port","uin","password", ...}.
  * ok: {"handle": <n>, "uin": <n>} */
@@ -37,5 +41,9 @@ void jimm_free(char *reply);
 
 /* Library version. Static: do not free. */
 const char *jimm_version(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

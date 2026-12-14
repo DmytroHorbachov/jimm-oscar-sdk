@@ -256,7 +256,7 @@ impl OfflineMessage {
 
     /// Text decoded with `legacy` as the fallback charset.
     pub fn text(&self, legacy: LegacyCharset) -> String {
-        legacy.decode(&self.text)
+        crate::charset::decode_icq_text(self.kind, &self.text, legacy)
     }
 }
 

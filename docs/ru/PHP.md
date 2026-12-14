@@ -204,7 +204,7 @@ UIN везде — целое число.
 | `uin(): int` | свой UIN |
 | `setStatus(Status $s)` | сменить статус |
 | `setIdle(int $seconds)` | сообщить о простое; `0` убирает |
-| `sendMessage(int $to, string $text)` | отправить сообщение (до ~500 байт UTF-8) |
+| `sendMessage(int $to, string $text)` | отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | «печатает…» |
 | `roster(): array` | контакт-лист со статусами |
 | `addContact(int $uin, int $groupId, ?string $alias = null, string $authMessage = ''): string` | добавить контакт; вернёт `added` или `authorization_requested` |
@@ -229,7 +229,7 @@ UIN везде — целое число.
 | `updateMoreInfo(array $more)` | возраст, пол, день рождения, сайт |
 | `updateWorkInfo(array $work)` | работа |
 | `updateNotes(string $notes)` | «о себе» |
-| `changePassword(string $new)` | сменить пароль (6–8 символов) |
+| `changePassword(string $new)` | сменить пароль: 6–8 байт, то есть 6–8 латинских символов; иначе `InvalidArgumentException` |
 | `setAvatar(string $imageBytes): array` | загрузить аватар (JPEG/GIF/PNG до 64 КБ) |
 | `fetchAvatar(int $uin, array $avatar): string` | скачать чужой аватар, `$avatar` берётся из `presence` |
 | `close()` | выйти из сети |
@@ -257,21 +257,22 @@ $client->updateBasicInfo($basic);
 | Класс | `kind` | Когда | Повторять? |
 |---|---|---|---|
 | `NetworkException` | `network` | сервер недоступен, сеть оборвалась | да, позже |
-| `TimeoutException` | `timeout` | сервер не ответил вовремя | да |
+| `TimeoutException` | `timeout` | сервер не ответил вовремя; запрос мог всё же выполниться | чтение — да; `sendMessage` — осторожно, сообщение может прийти дважды |
 | `NotConnectedException` | `not_connected` | идёт переподключение | да, через пару секунд |
-| `LoginRefusedException` | `login_refused` | неверный UIN или пароль | нет |
+| `LoginRefusedException` | `login_refused` | неверный UIN или пароль; или слишком много входов с одного IP (в тексте: «too many logins») | нет; при лимите — через минуту |
 | `RejectedException` | `rejected` | сервер отказал в запросе | нет |
 | `NotFoundException` | `not_found` | нет такого контакта, группы, пользователя | нет |
 | `AlreadyExistsException` | `already_exists` | контакт или группа уже есть | нет |
 | `InvalidArgumentException` | `invalid_argument` | UIN 0, текст не в UTF-8, неизвестный метод | нет, это ошибка в коде |
-| `ClosedException` | `closed` | клиент закрыт | создать новый |
+| `ClosedException` | `closed` | клиент закрыт или использован после `fork()` | создать новый |
+| `InternalException` | `internal` | ошибка внутри библиотеки | сообщить разработчикам SDK |
 
 Совет для ботов: ловите `OscarException` вокруг обработки каждого события,
 чтобы одна неудачная отправка не роняла весь цикл (см. пример ниже).
 
 ## Пример: эхо-бот
 
-Полная версия: [`php/examples/echo_bot.php`](../php/examples/echo_bot.php).
+Полная версия: [`php/examples/echo_bot.php`](../../php/examples/echo_bot.php).
 
 ```php
 foreach ($client->events() as $event) {
@@ -312,9 +313,11 @@ WantedBy=multi-user.target
 
 Пароль держите в `.env` или переменных окружения, а не в коде.
 
-Не вызывайте `pcntl_fork()` после `Client::connect()`: фоновый поток
-библиотеки в дочерний процесс не переходит. Если нужен форк, делайте его до
-подключения.
+Не пользуйтесь клиентом в процессе, порождённом `pcntl_fork()` после
+`Client::connect()`: фоновый поток библиотеки в дочерний процесс не переходит.
+В дочернем процессе любой вызов бросает `ClosedException` («client used after
+fork()»), родитель продолжает работать. Если нужен форк, делайте его до
+подключения и подключайтесь в том процессе, который будет работать с ICQ.
 
 ## Веб-чат
 

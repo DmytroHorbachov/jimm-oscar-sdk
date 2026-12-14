@@ -15,7 +15,7 @@ cd "$ROOT"
 IMAGE="rust:1-bullseye"
 
 host() {
-  cargo build --release -p oscar-c --features tls
+  cargo build --release --locked -p oscar-c --features tls
   local os arch file
   case "$(uname -s)" in
     Darwin) os=macos; file=libjimm_oscar_c.dylib ;;

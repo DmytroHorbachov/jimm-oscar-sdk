@@ -35,7 +35,7 @@ use crate::domain::{FeedbagChange, Message, MessageKind, Presence, Roster, Uin};
 use crate::error::{Error, Result};
 use crate::event::{DisconnectReason, Event};
 use crate::login::Established;
-use crate::transport::{BoxStream, FrameReader, FrameWriter, RawSnac};
+use crate::transport::{BoxStream, FrameReader, FrameWriter, RawSnac, TOO_LARGE};
 
 type FrameResult = Result<Option<Frame>>;
 
@@ -129,6 +129,11 @@ impl Session {
             next_request_id: 0x0001_0000,
             icq_seq: 1,
         }
+    }
+
+    /// The status the user has set.
+    pub(crate) const fn status(&self) -> Status {
+        self.status
     }
 
     pub(crate) async fn run(mut self, commands: &mut mpsc::Receiver<Command>) -> SessionEnd {
@@ -375,10 +380,11 @@ impl Session {
                     MessageKind::Text
                 },
                 sent_at,
-                offline: false,
+                // the server stamps the send time only on stored messages
+                offline: sent_at.is_some(),
             }),
             Content::Icq { kind, text } => {
-                match icq_message_event(from, kind, text, sent_at, false) {
+                match icq_message_event(from, kind, text, sent_at, sent_at.is_some()) {
                     Some(event) => event,
                     None => return,
                 }
@@ -465,13 +471,27 @@ impl Session {
     // ---- commands ---------------------------------------------------------
 
     async fn on_command(&mut self, command: Command) -> Result<()> {
+        if command.is_abandoned() {
+            // the caller timed out while the command waited in the queue;
+            // running it now would act behind their back
+            return Ok(());
+        }
         match command {
             Command::Send(out, reply) => {
                 let id = self.request_id();
-                self.writer
+                let sent = self
+                    .writer
                     .send_raw_snac(out.family, out.subtype, &out.body, id)
-                    .await?;
-                let _ = reply.send(Ok(()));
+                    .await;
+                match sent {
+                    Err(Error::InvalidArgument(what)) => {
+                        let _ = reply.send(Err(Error::InvalidArgument(what)));
+                    }
+                    other => {
+                        other?;
+                        let _ = reply.send(Ok(()));
+                    }
+                }
             }
             Command::SendMessage(message, reply) => {
                 let Ok(to) = message.to.parse() else {
@@ -480,7 +500,8 @@ impl Session {
                 };
                 let id = self.request_id();
                 self.track(id, Pending::MessageAck { to, reply });
-                self.writer.send_snac(&message, id).await?;
+                let sent = self.writer.send_snac(&message, id).await;
+                self.settle_send(id, sent)?;
             }
             Command::SetStatus(status, reply) => {
                 let id = self.request_id();
@@ -507,21 +528,20 @@ impl Session {
                 .await?;
             }
             Command::BartUpload { kind, data, reply } => {
-                if data.is_empty() || data.len() > usize::from(u16::MAX) {
-                    let _ =
-                        reply.send(Err(Error::InvalidArgument("image must be 1..=65535 bytes")));
+                if data.is_empty() {
+                    let _ = reply.send(Err(Error::InvalidArgument("image is empty")));
                     return Ok(());
                 }
                 let id = self.request_id();
                 self.track(id, Pending::BartUpload(reply));
-                self.writer
-                    .send_snac(&UploadQuery { kind, data }, id)
-                    .await?;
+                let sent = self.writer.send_snac(&UploadQuery { kind, data }, id).await;
+                self.settle_send(id, sent)?;
             }
             Command::BartDownload(query, reply) => {
                 let id = self.request_id();
                 self.track(id, Pending::BartDownload(reply));
-                self.writer.send_snac(&query, id).await?;
+                let sent = self.writer.send_snac(&query, id).await;
+                self.settle_send(id, sent)?;
             }
             Command::Roster(reply) => {
                 let _ = reply.send(Ok(self.roster.clone()));
@@ -535,9 +555,26 @@ impl Session {
         let id = self.request_id();
         let body = request.to_body(self.uin.get(), self.next_icq_seq());
         self.track(id, pending);
-        self.writer
+        let sent = self
+            .writer
             .send_raw_snac(icq::Request::FAMILY, icq::Request::SUBTYPE, &body, id)
-            .await
+            .await;
+        self.settle_send(id, sent)
+    }
+
+    /// Handles the result of sending a tracked request. A message too large
+    /// for a frame was not sent: only that request fails, the session goes
+    /// on. Any other error is a broken connection.
+    fn settle_send(&mut self, id: u32, sent: Result<()>) -> Result<()> {
+        match sent {
+            Err(Error::InvalidArgument(TOO_LARGE)) => {
+                if let Some(pending) = self.take_pending(id) {
+                    fail_pending(pending, || Error::InvalidArgument(TOO_LARGE));
+                }
+                Ok(())
+            }
+            other => other,
+        }
     }
 
     // ---- contact list changes ---------------------------------------------
@@ -654,6 +691,9 @@ impl Session {
             }
             Some(fb::STATUS_AUTH_REQUIRED) => {
                 let _ = job.reply.send(Ok(FeedbagOutcome::AuthorizationRequired));
+                // the server may have applied part of the change (the group
+                // order) without the contact; reload to match it
+                self.resync().await?;
             }
             Some(code) => {
                 let _ = job.reply.send(Err(Error::FeedbagRejected(code)));
@@ -775,12 +815,14 @@ fn network(error: &Error) -> DisconnectReason {
 }
 
 /// Reads the reason code a server puts in a signoff frame.
+///
+/// The server writes the code as one byte; older servers used two.
 fn signoff_reason(payload: &[u8]) -> DisconnectReason {
     const TLV_DISCONNECT_REASON: u16 = 0x0009;
-    const REASON_OTHER_LOGIN: u16 = 0x0001;
+    const REASON_OTHER_LOGIN: u32 = 0x0001;
     let code = TlvList::decode_rest(&mut Reader::new(payload))
         .ok()
-        .and_then(|t| t.get_u16(TLV_DISCONNECT_REASON));
+        .and_then(|t| t.get_uint(TLV_DISCONNECT_REASON));
     if code == Some(REASON_OTHER_LOGIN) {
         DisconnectReason::SignedOnElsewhere
     } else {
@@ -875,12 +917,17 @@ mod tests {
 
     #[test]
     fn reads_signoff_reason() {
-        let mut w = oscar_proto::buf::Writer::new();
-        oscar_proto::tlv::Tlv::u16(9, 1).encode(&mut w);
-        assert_eq!(
-            signoff_reason(w.as_ref()),
-            DisconnectReason::SignedOnElsewhere
-        );
+        use oscar_proto::tlv::Tlv;
+        // open-oscar-server sends the code as one byte (wire.OServiceDiscErrNewLogin)
+        for tlv in [Tlv::new(9, [1]), Tlv::u16(9, 1)] {
+            let mut w = oscar_proto::buf::Writer::new();
+            tlv.encode(&mut w);
+            Tlv::new(0x0B, "https://example").encode(&mut w);
+            assert_eq!(
+                signoff_reason(w.as_ref()),
+                DisconnectReason::SignedOnElsewhere
+            );
+        }
         assert_eq!(signoff_reason(&[]), DisconnectReason::ServerClosed);
     }
 }

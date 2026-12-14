@@ -1,0 +1,495 @@
+# Developer guide
+
+This page covers every client scenario: what to call, what comes back and
+which errors can happen. Examples are in Rust; Kotlin and Swift use the same
+names in camelCase (`send_message` → `sendMessage`), and a UIN is just a
+number.
+
+- [1. The main idea](#1-the-main-idea)
+- [2. Connecting](#2-connecting)
+- [3. Events](#3-events)
+- [4. Status](#4-status)
+- [5. Messages](#5-messages)
+- [6. Contact list](#6-contact-list)
+- [7. Authorization](#7-authorization)
+- [8. Privacy and ignore](#8-privacy-and-ignore)
+- [9. Search and profiles](#9-search-and-profiles)
+- [10. Own profile and password](#10-own-profile-and-password)
+- [11. Avatars](#11-avatars)
+- [12. Connection drops](#12-connection-drops)
+- [13. Errors](#13-errors)
+- [14. Kotlin and Swift](#14-kotlin-and-swift)
+- [15. FAQ](#15-faq)
+
+## 1. The main idea
+
+The client has two parts:
+
+| What | For |
+|---|---|
+| `Client` | **commands**: send, add, remove. Each command is an `async` method that waits for the server's answer and returns a `Result`. |
+| `Events` | **events**: everything that happens on its own (a message arrived, a contact came online, the connection dropped). |
+
+`Client` can be copied (`clone()`) and handed to different parts of the app:
+all copies share one connection. There are no locks: inside, one task owns the
+socket and the contact list, and the `Client` copies send it commands.
+
+```text
+ UI / ViewModel ──commands──▶ Client ──▶ [session] ◀──▶ OSCAR server
+       ▲                                    │
+       └──────────── Events ◀───────────────┘
+```
+
+The rule: **a command returned `Ok` — the server confirmed the change**. The
+SDK's contact list changes only after confirmation, so it always matches the
+server.
+
+## 2. Connecting
+
+```rust
+use oscar_client::{Client, Config, Credentials, Status};
+use std::time::Duration;
+
+let config = Config::new("jimm.online", 5190)
+    .with_initial_status(Status::Online)
+    .with_request_timeout(Duration::from_secs(20));
+
+let credentials = Credentials::new("100001".parse()?, "secret");
+let (client, mut events) = Client::connect(config, credentials).await?;
+```
+
+`connect` completes once the client is fully signed on: the contact list is
+loaded, the status is set and offline messages are requested. With a wrong
+password it returns `Error::LoginRefused`.
+
+`Config` settings:
+
+| Method | Default | What it does |
+|---|---|---|
+| `with_tls(true)` | off | TLS (needs the `tls` feature) |
+| `with_initial_status(s)` | `Online` | status right after sign-on |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.1.0" | client name and version the server sees |
+| `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
+| `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
+| `with_keepalive_interval(d)` | 60 s | how often to send a ping |
+| `with_offline_messages(bool)` | on | fetch offline messages after sign-on |
+| `with_reconnect(ReconnectPolicy)` | on, 1 s → 1 min | reconnecting, see [section 12](#12-connection-drops) |
+
+The password in `Credentials` never reaches logs: `Debug` prints `***`.
+
+Signing off:
+
+```rust
+client.disconnect().await?;   // Event::Disconnected { reason: Requested } follows
+```
+
+## 3. Events
+
+```rust
+use oscar_client::Event;
+
+while let Some(event) = events.recv().await {
+    match event {
+        Event::Connected { uin, status } => {}
+        Event::RosterLoaded(roster) => show_roster(&roster),
+        Event::RosterChanged(roster) => show_roster(&roster),
+        Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
+        Event::MessageReceived(msg) => show_message(&msg),
+        Event::MessageAcked { to } => mark_delivered(to),
+        Event::Typing { uin, state } => show_typing(uin, state),
+        Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
+        Event::AuthorizationReplied { uin, granted, reason } => {}
+        Event::AddedBy { uin } => {}
+        Event::Warned { level } => {}
+        Event::RateLimited => slow_down(),
+        Event::Reconnecting { attempt, delay } => show_banner(),
+        Event::Disconnected { reason } => {}
+        _ => {}  // the enum may grow
+    }
+}
+```
+
+| Event | When it arrives |
+|---|---|
+| `Connected` | after sign-on and after every reconnect |
+| `RosterLoaded` | right after sign-on: the whole contact list |
+| `RosterChanged` | the list changed: your own command or a change from another device |
+| `PresenceChanged` | a contact signed on, signed off, changed status or avatar |
+| `MessageReceived` | a new message; `msg.offline == true` means it arrived while you were offline |
+| `MessageAcked` | the server accepted your message |
+| `Typing` | the other side is typing, paused or cleared the text |
+| `AuthorizationRequested` | someone wants to add you |
+| `AuthorizationReplied` | the answer to your request |
+| `AddedBy` | someone added you to their list without asking |
+| `RateLimited` | you send too often, the server starts throttling |
+| `Reconnecting` | the SDK is reconnecting; the next attempt is in `delay` |
+| `Disconnected` | the connection is gone; the cause is in `reason` |
+
+Do not do long work in the event loop: while it is stuck, events pile up in
+the queue. Move long calls into `tokio::spawn`.
+
+## 4. Status
+
+```rust
+client.set_status(Status::Away).await?;
+client.set_status(Status::Invisible).await?;
+client.set_idle(Duration::from_secs(300)).await?;   // "idle for 5 minutes"
+client.set_idle(Duration::ZERO).await?;             // active again
+```
+
+Statuses: `Online`, `Away`, `NotAvailable`, `Occupied`, `DoNotDisturb`,
+`FreeForChat`, `Invisible`. The last chosen status survives a reconnect.
+
+A contact's status:
+
+```rust
+use oscar_client::Presence;
+
+match contact.presence {
+    Presence::Offline => "offline",
+    Presence::Online(info) => match info.status { /* ... */ },
+}
+```
+
+`OnlineInfo` also has `idle` (how long inactive), `online_since` and `avatar`.
+
+## 5. Messages
+
+```rust
+let bob: Uin = "100002".parse()?;
+client.send_message(bob, "Привет 👋").await?;
+```
+
+- `Ok(())` means the server accepted the message. If the recipient is offline,
+  the server stores it as an offline message.
+- The text goes out in the best encoding: ASCII as is, everything else as
+  UTF-16, so Cyrillic and emoji arrive intact.
+- The SDK does not send text longer than `MAX_MESSAGE_BYTES` (8000 bytes as
+  encoded on the wire: ~8000 Latin letters or ~4000 Cyrillic characters) and
+  returns `Error::InvalidArgument`. Old clients may not show even less, so
+  split long text yourself.
+
+Incoming:
+
+```rust
+Event::MessageReceived(msg) => {
+    msg.from;      // Uin
+    msg.text;      // String, already decoded
+    msg.kind;      // Text | AutoReply | Url
+    msg.sent_at;   // Some(time) for offline messages
+    msg.offline;   // true if the message waited on the server
+}
+```
+
+No need to deal with encodings: the SDK understands UTF-16, UTF-8 and cp1251
+from old clients.
+
+"Typing…":
+
+```rust
+use oscar_client::TypingState;
+client.set_typing(bob, TypingState::Typing).await?;
+client.set_typing(bob, TypingState::Stopped).await?;
+```
+
+## 6. Contact list
+
+```rust
+let roster = client.roster().await?;   // a snapshot, no request to the server
+
+for group in roster.groups() {
+    println!("{} ({})", group.name, group.id);
+    for uin in &group.contacts {
+        let c = roster.contact(*uin).unwrap();
+        println!("  {} {:?}", c.display_name(), c.presence);
+    }
+}
+```
+
+| Action | Call | Errors |
+|---|---|---|
+| create a group | `add_group("Work") -> u16` | `AlreadyExists` |
+| rename a group | `rename_group(id, "New")` | `NotFound` |
+| delete a group | `remove_group(id)` | `NotFound`; `InvalidArgument` if the group has contacts |
+| add a contact | `add_contact(uin, group_id, Some("Bob"), "Please add me")` | `AlreadyExists`, `NotFound` (no such group) |
+| remove a contact | `remove_contact(uin)` | `NotFound` |
+| alias | `rename_contact(uin, Some("Bob"))`; `None` clears it | `NotFound` |
+| move | `move_contact(uin, group_id)` | `NotFound` |
+
+`add_contact` handles authorization by itself:
+
+```rust
+use oscar_client::AddContactOutcome;
+
+match client.add_contact(bob, group, None, "Hi, please add me").await? {
+    AddContactOutcome::Added => {}
+    AddContactOutcome::AuthorizationRequested => {
+        // the contact is in the list marked "awaiting authorization",
+        // and the request with the text has been sent
+    }
+}
+```
+
+Such a contact has `awaiting_authorization == true` until they answer.
+
+## 7. Authorization
+
+```rust
+// someone asks you to add them
+Event::AuthorizationRequested { uin, reason } => {
+    client.respond_authorization(uin, true, "Welcome").await?;
+    // or false and a reason for refusing
+}
+
+// the answer to your request
+Event::AuthorizationReplied { uin, granted, reason } => {}
+```
+
+Other calls:
+
+| Call | What it does |
+|---|---|
+| `request_authorization(uin, "text")` | ask again |
+| `pre_authorize(uin)` | allow in advance, before they ask |
+| `remove_self_from(uin)` | remove yourself from someone else's list |
+| `set_auth_required(true, web_aware)` | require authorization for others to add you |
+
+## 8. Privacy and ignore
+
+```rust
+use oscar_client::{ListKind, PrivacyMode};
+
+client.ignore(spammer).await?;            // their messages no longer arrive
+client.unignore(spammer).await?;
+
+client.add_to_list(ListKind::Visible, friend).await?;
+client.add_to_list(ListKind::Invisible, boss).await?;
+client.remove_from_list(ListKind::Invisible, boss).await?;
+
+client.set_privacy_mode(PrivacyMode::BlockInvisibleList).await?;
+```
+
+| Mode | Who sees you |
+|---|---|
+| `AllowAll` | everyone |
+| `BlockAll` | nobody |
+| `AllowVisibleList` | only the visible list |
+| `BlockInvisibleList` | everyone except the invisible list |
+| `AllowContactList` | only contacts |
+
+Current state: `roster.list(ListKind::Ignore)` and `roster.privacy_mode()`.
+
+## 9. Search and profiles
+
+```rust
+use oscar_client::SearchQuery;
+
+let hits = client.search(SearchQuery::Uin(uin)).await?;
+let hits = client.search(SearchQuery::Email("bob@mail.ru".into())).await?;
+let hits = client.search(SearchQuery::Name {
+    first_name: "Bob".into(),
+    last_name: String::new(),
+    nickname: String::new(),
+}).await?;
+```
+
+An empty result is `Ok(vec![])`, not an error. Search by e-mail finds only
+users who allowed showing it (`publish_email: true` in their profile).
+`SearchHit` has the nickname, names, e-mail, gender, age, whether the user is
+online and whether authorization is needed.
+
+Profiles:
+
+```rust
+let short = client.short_info(uin).await?;     // nickname, name, e-mail
+let full = client.full_profile(uin).await?;    // everything at once
+full.basic.city; full.more.age; full.work.company; full.notes;
+```
+
+## 10. Own profile and password
+
+```rust
+use oscar_client::BasicInfo;
+
+let mut basic = client.full_profile(client.uin()).await?.basic;
+basic.nickname = "Alice".into();
+basic.city = "Kyiv".into();
+client.update_basic_info(basic).await?;
+
+client.update_more_info(more).await?;    // age, gender, birthday, homepage
+client.update_work_info(work).await?;    // company, position
+client.update_notes("I write Rust").await?;
+```
+
+Read the profile first and then change fields: an update overwrites the whole
+section.
+
+Password:
+
+```rust
+client.change_password("newpass").await?;
+```
+
+The ICQ server accepts passwords of 6 to 8 characters. The new password is used
+for reconnecting right away.
+
+## 11. Avatars
+
+```rust
+let png = std::fs::read("me.png")?;
+let id = client.set_avatar(png).await?;          // JPEG, GIF or PNG, up to 64 KB
+
+// someone else's avatar
+if let Presence::Online(info) = &contact.presence {
+    if let Some(avatar) = &info.avatar {
+        let bytes = client.fetch_avatar(contact.uin, avatar).await?;
+        // cache by avatar.hash_hex()
+    }
+}
+```
+
+A contact's avatar change arrives as `PresenceChanged` with the new `avatar`.
+
+## 12. Connection drops
+
+By default the SDK reconnects by itself: after 1 s, 2 s, 4 s and so on up to
+1 minute, with no limit on attempts.
+
+```text
+Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connected → RosterLoaded
+```
+
+After reconnecting the SDK reloads the contact list, restores the status and
+fetches offline messages. While there is no connection, including during a
+sign-on attempt, commands return `Error::NotConnected` right away: show the
+user "no connection" and retry later. If the server answers that there were
+too many logins from this IP, the next attempt waits at least 65 seconds.
+
+`Disconnected` arrives on every drop. The `reason` tells whether a reconnect
+follows:
+
+| `reason` | What happened | What to do |
+|---|---|---|
+| `Network(_)`, `ServerClosed` | network or server | nothing, `Reconnecting` follows |
+| `Requested` | you called `disconnect()` | nothing |
+| `SignedOnElsewhere` | signed on from another device | tell the user |
+| `LoginRefused` | the password was changed on another device | ask for the password |
+| `GaveUp` | out of attempts | offer "reconnect" |
+
+Custom settings:
+
+```rust
+use oscar_client::ReconnectPolicy;
+
+let policy = ReconnectPolicy {
+    max_attempts: Some(10),
+    ..ReconnectPolicy::default()
+};
+let config = Config::new(host, port).with_reconnect(policy);
+// no reconnecting:
+let config = Config::new(host, port).with_reconnect(ReconnectPolicy::disabled());
+```
+
+On phones, call `disconnect()` when the app goes to the background and
+`connect()` again when it returns. Push notifications about messages come from
+the jimm server, not from the SDK.
+
+## 13. Errors
+
+Every method returns `oscar_client::Result<T>`.
+
+| Error | Meaning | What to show |
+|---|---|---|
+| `LoginRefused(code)` | wrong UIN or password, or the account is blocked | "Wrong password" |
+| `NotFound(what)` | no such contact or group | refresh the list |
+| `AlreadyExists(what)` | already there | nothing |
+| `InvalidArgument(msg)` | invalid data (empty group name and so on) | a hint |
+| `Rejected`, `Server{..}`, `FeedbagRejected(_)` | the server refused | "Failed" |
+| `Timeout` | the server did not answer in time | "Try again" |
+| `NotConnected` | reconnecting | "No connection" |
+| `Closed` | the client is closed | — |
+| `Io`, `Protocol`, `Tls` | network or corrupted data | "Network error" |
+
+## 14. Kotlin and Swift
+
+It is the same library; UniFFI generates the wrapper. Building is described in
+[BINDINGS.md](BINDINGS.md).
+
+Kotlin:
+
+```kotlin
+import uniffi.jimm_oscar.*
+
+class Listener(private val scope: CoroutineScope) : EventListener {
+    override fun onEvent(event: SdkEvent) {
+        scope.launch(Dispatchers.Main) {
+            when (event) {
+                is SdkEvent.MessageReceived -> chat.add(event.message)
+                is SdkEvent.PresenceChanged -> roster.update(event.uin, event.presence)
+                is SdkEvent.Disconnected -> showOffline(event.reason)
+                else -> {}
+            }
+        }
+    }
+}
+
+val client = JimmClient.connect(
+    ConnectOptions(host = "jimm.online", port = 5190u, uin = 100001u, password = "secret"),
+    Listener(viewModelScope),
+)
+try {
+    client.sendMessage(100002u, "Привет")
+} catch (e: SdkException.NotConnected) {
+    showOffline()
+}
+```
+
+Swift:
+
+```swift
+import jimm_oscar   // module name from jimm_oscarFFI.modulemap
+
+final class Listener: EventListener {
+    func onEvent(event: SdkEvent) {
+        Task { @MainActor in
+            if case let .messageReceived(message) = event {
+                chat.append(message)
+            }
+        }
+    }
+}
+
+let client = try await JimmClient.connect(
+    options: ConnectOptions(host: "jimm.online", port: 5190, uin: 100001, password: "secret"),
+    listener: Listener()
+)
+try await client.sendMessage(to: 100002, text: "Привет")
+```
+
+Differences from the Rust API:
+
+- a UIN is a plain number (`UInt32`), not the `Uin` type;
+- `onEvent` is called on a background thread, so update the UI through the
+  main thread;
+- search is split into three methods: `searchByUin`, `searchByEmail`,
+  `searchByName`;
+- `profile(uin)` returns a flat record with every profile field;
+- ignoring is `addToList(PrivacyList.IGNORE, uin)`.
+
+## 15. FAQ
+
+**Do I need to store the contact list in my own database?**
+No, it is stored on the server. You can cache it for a fast first screen, but
+after `RosterLoaded` what arrived is the truth.
+
+**Why did `add_contact` return `AuthorizationRequested` when the contact is in the list?**
+That is expected: the contact was added marked "awaiting authorization", and a
+request was sent to them.
+
+**Can one UIN sign on from two devices?**
+The server keeps only the latest connection. The first one gets
+`Disconnected { reason: SignedOnElsewhere }`.
+
+**Does the SDK work with other OSCAR servers?**
+Yes, with any server running open-oscar-server. jimm features (push, history)
+go through the jimm HTTP API and are not part of this SDK.

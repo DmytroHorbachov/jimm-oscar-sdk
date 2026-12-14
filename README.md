@@ -72,7 +72,7 @@ async fn main() -> oscar_client::Result<()> {
 ## Быстрый старт (PHP)
 
 ```sh
-composer require jimm/oscar   # репозиторий подключается как vcs, см. docs/PHP.md
+composer require jimm/oscar   # репозиторий подключается как vcs, см. docs/ru/PHP.md
 ```
 
 ```php
@@ -84,18 +84,20 @@ foreach ($client->events() as $event) {
 }
 ```
 
-Нужно расширение FFI (`php -m | grep FFI`). Подробности: [docs/PHP.md](docs/PHP.md).
+Нужно расширение FFI (`php -m | grep FFI`). Подробности: [docs/ru/PHP.md](docs/ru/PHP.md).
 
 ## Документация
 
 | Документ | Для кого |
 |---|---|
-| [docs/GUIDE.md](docs/GUIDE.md) | разработчикам клиентов: все сценарии с примерами на Rust, Kotlin и Swift |
-| [docs/PHP.md](docs/PHP.md) | PHP-разработчикам: установка через Composer, события, методы, боты |
-| [docs/BINDINGS.md](docs/BINDINGS.md) | как собрать библиотеку под Android, iOS, macOS, Python |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | как устроен SDK внутри и почему именно так |
-| [docs/PROTOCOL.md](docs/PROTOCOL.md) | заметки о протоколе и особенностях сервера |
-| [docs/TESTING.md](docs/TESTING.md) | как запускать тесты, включая тесты на живом сервере |
+| [docs/ru/GUIDE.md](docs/ru/GUIDE.md) | разработчикам клиентов: все сценарии с примерами на Rust, Kotlin и Swift |
+| [docs/ru/PHP.md](docs/ru/PHP.md) | PHP-разработчикам: установка через Composer, события, методы, боты |
+| [docs/ru/BINDINGS.md](docs/ru/BINDINGS.md) | как собрать библиотеку под Android, iOS, macOS, Python |
+| [docs/ru/ARCHITECTURE.md](docs/ru/ARCHITECTURE.md) | как устроен SDK внутри и почему именно так |
+| [docs/ru/PROTOCOL.md](docs/ru/PROTOCOL.md) | заметки о протоколе и особенностях сервера |
+| [docs/ru/TESTING.md](docs/ru/TESTING.md) | как запускать тесты, включая тесты на живом сервере |
+
+English: [docs/en/](docs/en/) — те же документы на английском. Правила для ИИ-агентов: [AGENTS.md](AGENTS.md).
 
 ## Структура
 
@@ -106,7 +108,7 @@ crates/
   oscar-ffi/      привязки для Kotlin, Swift и Python (UniFFI)
   oscar-c/        C-библиотека с JSON на входе и выходе; на ней работает PHP
 php/              PHP-пакет: классы, готовые библиотеки, примеры, тесты
-docs/             документация
+docs/             документация: ru/ — на русском, en/ — на английском
 scripts/          тестовый сервер, сборка под платформы
 ```
 

@@ -54,7 +54,13 @@ pub enum Error {
 impl Error {
     /// Whether retrying later could succeed.
     pub const fn is_transient(&self) -> bool {
-        matches!(self, Self::Io(_) | Self::Timeout | Self::NotConnected)
+        matches!(
+            self,
+            Self::Io(_)
+                | Self::Timeout
+                | Self::NotConnected
+                | Self::LoginRefused(LoginFailureCode::RateLimited)
+        )
     }
 }
 

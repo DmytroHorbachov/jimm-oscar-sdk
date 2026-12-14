@@ -124,6 +124,10 @@ impl Outgoing for LoginRequest {
             Tlv::u32(bucp::TLV_CLIENT_DISTRIBUTION, c.distribution),
             Tlv::new(bucp::TLV_LANGUAGE, *b"en"),
             Tlv::new(bucp::TLV_COUNTRY, *b"us"),
+            // Without it the server treats us as a 1990s client: a login
+            // elsewhere then ends this session with a bare signoff frame and
+            // no reason, which looks like a network drop.
+            Tlv::new(bucp::TLV_MULTI_CONN_FLAGS, [bucp::MULTI_CONN_SINGLE]),
         ]
         .into_iter()
         .collect();
@@ -157,9 +161,9 @@ impl LoginResponse {
 
     /// Interprets the TLVs of a login response.
     pub fn from_tlvs(tlvs: &TlvList) -> Result<Self> {
-        if let Some(code) = tlvs.get_u16(bucp::TLV_ERROR_SUBCODE) {
+        if let Some(code) = tlvs.get_uint(bucp::TLV_ERROR_SUBCODE) {
             return Ok(Self::Failure {
-                code,
+                code: u16::try_from(code).unwrap_or(u16::MAX),
                 url: tlvs.get_string(bucp::TLV_ERROR_URL),
             });
         }
@@ -224,6 +228,21 @@ mod tests {
         assert_eq!(
             LoginResponse::from_tlvs(&tlvs).unwrap(),
             LoginResponse::Failure { code: 5, url: None }
+        );
+    }
+
+    #[test]
+    fn login_asks_for_single_session() {
+        let request = LoginRequest {
+            screen_name: "1".into(),
+            password_hash: [0; 16],
+            client: ClientIdentity::default(),
+        };
+        let body = request.to_body();
+        let tlvs = TlvList::decode_rest(&mut Reader::new(&body)).unwrap();
+        assert_eq!(
+            tlvs.get(bucp::TLV_MULTI_CONN_FLAGS),
+            Some(&[bucp::MULTI_CONN_SINGLE][..])
         );
     }
 }

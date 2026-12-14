@@ -516,6 +516,7 @@ dependencies = [
  "bytes",
  "oscar-proto",
  "rand",
+ "socket2",
  "thiserror",
  "tokio",
  "tokio-rustls",

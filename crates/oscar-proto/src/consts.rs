@@ -371,6 +371,11 @@ pub mod bucp {
     pub const TLV_LANGUAGE: u16 = 0x000F;
     /// TLV: country.
     pub const TLV_COUNTRY: u16 = 0x000E;
+    /// TLV: multi-connection support (`u8`).
+    pub const TLV_MULTI_CONN_FLAGS: u16 = 0x004A;
+    /// Multi-connection flag: one session per account; a new login replaces
+    /// the old one, which gets a signoff with a reason.
+    pub const MULTI_CONN_SINGLE: u8 = 0x03;
 }
 
 /// TLV tags of the user info block sent with presence.

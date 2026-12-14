@@ -59,7 +59,7 @@ async fn run_sign_on(
     let (host, port) = split_address(&bos_address, config)?;
     debug!(%host, port, "connecting to BOS");
     let stream = transport::connect(&host, port, config.tls, config.connect_timeout).await?;
-    let mut conn = Connection::new(stream);
+    let mut conn = Connection::new(stream, config.request_timeout);
     conn.expect_hello().await?;
     conn.writer
         .send_signon(
@@ -79,20 +79,18 @@ async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(Str
         config.connect_timeout,
     )
     .await?;
-    let mut conn = Connection::new(stream);
+    let mut conn = Connection::new(stream, config.request_timeout);
     conn.expect_hello().await?;
     conn.writer.send_signon(&TlvList::new()).await?;
 
     let screen_name = credentials.uin.to_string();
-    let mut ignored = Vec::new();
-    let reply = conn
-        .request(
-            &ChallengeRequest {
-                screen_name: screen_name.clone(),
-            },
-            &mut ignored,
-        )
-        .await?;
+    let reply = auth_request(
+        &mut conn,
+        &ChallengeRequest {
+            screen_name: screen_name.clone(),
+        },
+    )
+    .await?;
     let auth_key = match decode(&reply.header, &reply.body, config.legacy_charset)? {
         Incoming::ChallengeResponse(c) => c.auth_key,
         Incoming::LoginResponse(LoginResponse::Failure { code, .. }) => {
@@ -112,7 +110,7 @@ async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(Str
         password_hash: auth::password_hash(credentials.password(), &auth_key),
         client: config.client.clone(),
     };
-    let reply = conn.request(&login, &mut ignored).await?;
+    let reply = auth_request(&mut conn, &login).await?;
     let result = match decode(&reply.header, &reply.body, config.legacy_charset)? {
         Incoming::LoginResponse(LoginResponse::Success {
             bos_address,
@@ -130,6 +128,27 @@ async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(Str
     // the auth connection has done its job
     let _ = conn.writer.send_signoff().await;
     result
+}
+
+/// Sends a BUCP request and waits for its answer. A refusal can also come
+/// unasked: a rate-limited address gets a login response with request id 0
+/// right after the hello, and then the server hangs up.
+async fn auth_request<M: oscar_proto::messages::Outgoing>(
+    conn: &mut Connection,
+    message: &M,
+) -> Result<RawSnac> {
+    let id = conn.next_request_id();
+    let sent = conn.writer.send_snac(message, id).await;
+    let refusal = |h: &oscar_proto::snac::Header| {
+        h.kind() == (family::BUCP, bucp::LOGIN_RESPONSE) || h.request_id == id
+    };
+    let mut ignored = Vec::new();
+    match sent {
+        Ok(()) => conn.wait_for(refusal, &mut ignored).await,
+        // the server may have closed after refusing; its answer can still
+        // be waiting in the receive buffer
+        Err(e) => conn.wait_for(refusal, &mut ignored).await.map_err(|_| e),
+    }
 }
 
 async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result<Established> {

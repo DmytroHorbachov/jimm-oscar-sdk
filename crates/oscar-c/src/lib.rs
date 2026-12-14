@@ -18,7 +18,7 @@
 //! keep queueing between `jimm_poll` calls.
 //!
 //! The header is `include/jimm_oscar.h`; methods and JSON shapes are listed
-//! in `docs/PHP.md`.
+//! in `docs/en/PHP.md`.
 
 mod api;
 pub mod error;

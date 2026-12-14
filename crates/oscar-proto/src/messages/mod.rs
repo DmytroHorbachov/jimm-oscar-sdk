@@ -201,14 +201,18 @@ pub fn decode(header: &Header, body: &[u8], legacy: LegacyCharset) -> Result<Inc
             I::BartDownloaded(bart::DownloadReply::decode(&mut r)?)
         }
 
-        (family::FEEDBAG, fb::REPLY) => I::Feedbag(feedbag::FeedbagReply::decode(&mut r)?),
+        (family::FEEDBAG, fb::REPLY) => I::Feedbag(feedbag::FeedbagReply::decode(&mut r, legacy)?),
         (family::FEEDBAG, fb::REPLY_NOT_MODIFIED) => I::FeedbagNotModified,
         (family::FEEDBAG, fb::STATUS) => I::FeedbagStatus(feedbag::decode_status(&mut r)?),
         (family::FEEDBAG, fb::INSERT_ITEM) => {
-            I::FeedbagInserted(feedbag::Item::decode_all(&mut r)?)
+            I::FeedbagInserted(feedbag::Item::decode_all(&mut r, legacy)?)
         }
-        (family::FEEDBAG, fb::UPDATE_ITEM) => I::FeedbagUpdated(feedbag::Item::decode_all(&mut r)?),
-        (family::FEEDBAG, fb::DELETE_ITEM) => I::FeedbagDeleted(feedbag::Item::decode_all(&mut r)?),
+        (family::FEEDBAG, fb::UPDATE_ITEM) => {
+            I::FeedbagUpdated(feedbag::Item::decode_all(&mut r, legacy)?)
+        }
+        (family::FEEDBAG, fb::DELETE_ITEM) => {
+            I::FeedbagDeleted(feedbag::Item::decode_all(&mut r, legacy)?)
+        }
         (family::FEEDBAG, fb::START_CLUSTER) => I::FeedbagClusterStart,
         (family::FEEDBAG, fb::END_CLUSTER) => I::FeedbagClusterEnd,
         (family::FEEDBAG, fb::REQUEST_AUTHORIZE_TO_CLIENT) => {

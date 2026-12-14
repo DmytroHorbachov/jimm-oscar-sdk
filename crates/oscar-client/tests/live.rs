@@ -329,6 +329,32 @@ async fn full_scenario() {
     assert_eq!(offline.text, "пока тебя не было");
     assert!(offline.sent_at.is_some());
 
+    // -- oversized requests fail alone ---------------------------------------
+    let long = "я".repeat(5000);
+    assert!(matches!(
+        alice.send_message(bob_uin, long).await,
+        Err(Error::InvalidArgument(_))
+    ));
+    // larger than one FLAP frame: refused before sending, session goes on
+    assert!(matches!(
+        alice.set_avatar(vec![0x47; 65_530]).await,
+        Err(Error::InvalidArgument(_))
+    ));
+    alice
+        .send_message(bob_uin, "still here")
+        .await
+        .expect("session survives an oversized request");
+
+    // -- a second login replaces the first -----------------------------------
+    let (alice2, _alice2_events) = login(&server, 100_001, "pw100001").await;
+    let reason = wait_for(&mut alice_events, "kick", |e| match e {
+        Event::Disconnected { reason } => Some(reason),
+        _ => None,
+    })
+    .await;
+    assert_eq!(reason, oscar_client::DisconnectReason::SignedOnElsewhere);
+    let alice = alice2;
+
     // -- cleanup -------------------------------------------------------------
     alice.remove_contact(bob_uin).await.expect("remove contact");
     assert!(alice.roster().await.unwrap().contact(bob_uin).is_none());

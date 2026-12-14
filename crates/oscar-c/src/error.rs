@@ -72,7 +72,13 @@ impl From<sdk::Error> for ApiError {
             E::Server { .. } | E::FeedbagRejected(_) | E::Rejected => ErrorKind::Rejected,
             _ => ErrorKind::Network,
         };
-        Self::new(kind, e.to_string())
+        let message = match &e {
+            E::LoginRefused(sdk::LoginFailureCode::RateLimited) => {
+                "login refused: too many logins from this address, retry in a minute".to_owned()
+            }
+            _ => e.to_string(),
+        };
+        Self::new(kind, message)
     }
 }
 

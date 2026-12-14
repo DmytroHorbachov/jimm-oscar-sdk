@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Jimm\Oscar;
 
 use Jimm\Oscar\Exception\ClosedException;
+use Jimm\Oscar\Exception\InternalException;
 
 /**
  * A signed-on ICQ account.
@@ -26,7 +27,7 @@ use Jimm\Oscar\Exception\ClosedException;
  * itself and reports `disconnected` and `reconnecting` events.
  *
  * Every method throws an Exception\OscarException subclass on failure.
- * The event and data shapes are listed in docs/PHP.md.
+ * The event and data shapes are listed in docs/en/PHP.md.
  */
 final class Client
 {
@@ -121,7 +122,11 @@ final class Client
             } catch (ClosedException) {
                 return;
             }
-            yield from $batch;
+            // not `yield from`: it would repeat the keys 0..n of every batch,
+            // and iterator_to_array() would then drop events
+            foreach ($batch as $event) {
+                yield $event;
+            }
         }
     }
 
@@ -362,14 +367,19 @@ final class Client
      */
     public function fetchAvatar(int $uin, array $avatar): string
     {
-        return base64_decode($this->call('fetch_avatar', ['uin' => $uin, 'avatar' => $avatar]), true);
+        $image = base64_decode($this->call('fetch_avatar', ['uin' => $uin, 'avatar' => $avatar]), true);
+        if ($image === false) {
+            throw new InternalException('internal', 'native library returned an invalid image encoding');
+        }
+
+        return $image;
     }
 
     // ---- low level -------------------------------------------------------
 
     /**
      * Calls a native method by name. Use it for methods this class does not
-     * wrap yet; see docs/PHP.md.
+     * wrap yet; see docs/en/PHP.md.
      */
     public function call(string $method, array $args = []): mixed
     {

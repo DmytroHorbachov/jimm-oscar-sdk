@@ -118,6 +118,12 @@ impl Events {
         self.0.recv().await
     }
 
+    /// Waits for the next event, blocking the thread. For a dedicated thread
+    /// outside the async runtime; panics if called inside it.
+    pub fn blocking_recv(&mut self) -> Option<Event> {
+        self.0.blocking_recv()
+    }
+
     /// Takes an event if one is waiting.
     pub fn try_recv(&mut self) -> Option<Event> {
         self.0.try_recv().ok()

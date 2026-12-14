@@ -1,9 +1,15 @@
 # Composer downloads GitHub zip archives; keep only the PHP package in them.
+# Keep this list and "archive.exclude" in composer.json the same.
 /crates     export-ignore
+/docs       export-ignore
 /scripts    export-ignore
+/bindings   export-ignore
 /Cargo.toml export-ignore
 /Cargo.lock export-ignore
 /php/tests  export-ignore
+/.claude    export-ignore
+/AGENTS.md  export-ignore
+/CLAUDE.md  export-ignore
 
 # Prebuilt native libraries for the PHP package.
 /php/lib/** binary

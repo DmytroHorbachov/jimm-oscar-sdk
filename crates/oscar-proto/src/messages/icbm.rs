@@ -130,7 +130,8 @@ pub enum Content {
     Icq {
         /// Message type, see `icbm::MSG_TYPE_*`.
         kind: u8,
-        /// Decoded text. For URLs: description and URL separated by `0xFE`.
+        /// Decoded text. URL and authorization messages keep their fields
+        /// separated by [`charset::FIELD_SEPARATOR`] (`U+00FE`).
         text: String,
     },
     /// Channel 2 rendezvous (file transfer, x-status request, ...).
@@ -175,7 +176,7 @@ impl IncomingMessage {
                 let _uin = p.u32_le()?;
                 let kind = p.u8()?;
                 let _flags = p.u8()?;
-                let text = legacy.decode(p.icq_string()?);
+                let text = charset::decode_icq_text(kind, p.icq_string()?, legacy);
                 Content::Icq { kind, text }
             }
             icbm::CHANNEL_RENDEZVOUS => Content::Rendezvous {

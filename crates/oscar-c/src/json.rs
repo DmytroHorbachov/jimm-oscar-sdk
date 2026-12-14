@@ -1,7 +1,7 @@
 //! JSON shapes exchanged with the host language.
 //!
 //! Every name is `snake_case`, UINs are numbers, times are Unix seconds,
-//! binary data is base64. `docs/PHP.md` lists the same shapes for PHP
+//! binary data is base64. `docs/en/PHP.md` lists the same shapes for PHP
 //! developers; keep the two in sync.
 
 use std::fmt::Write as _;

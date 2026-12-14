@@ -14,6 +14,12 @@ use oscar_proto::messages::icq::{self, ReplyKind};
 use oscar_proto::messages::oservice::IdleNotification;
 use tokio::sync::{mpsc, oneshot};
 
+/// Longest message [`Client::send_message`] sends, in bytes as encoded on
+/// the wire: ASCII takes one byte a character, anything else is UTF-16
+/// (two bytes, four for emoji). The SDK announces the same limit for
+/// messages it receives.
+pub const MAX_MESSAGE_BYTES: usize = 8000;
+
 use crate::config::{Config, Credentials};
 use crate::domain::{
     AvatarId, BasicInfo, FullProfile, ListKind, MoreInfo, PrivacyMode, Roster, SearchHit,
@@ -91,10 +97,13 @@ impl Client {
     /// Sends a command and waits for its result.
     async fn call<T>(&self, make: impl FnOnce(Reply<T>) -> Command) -> Result<T> {
         let (tx, rx) = oneshot::channel();
-        self.commands
-            .send(make(tx))
-            .await
-            .map_err(|_| Error::Closed)?;
+        // the queue fills up only if the session is stuck; do not wait for
+        // it longer than for the answer itself
+        match tokio::time::timeout(self.timeout, self.commands.send(make(tx))).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Err(Error::Closed),
+            Err(_) => return Err(Error::Timeout),
+        }
         match tokio::time::timeout(self.timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(Error::Closed),
@@ -149,10 +158,18 @@ impl Client {
 
     /// Sends a text message. If the recipient is offline the server stores
     /// it. Returns when the server accepted it.
+    ///
+    /// Fails with [`Error::InvalidArgument`] for an empty text or one over
+    /// [`MAX_MESSAGE_BYTES`]: about 8000 ASCII characters or 4000 Cyrillic.
     pub async fn send_message(&self, to: Uin, text: impl Into<String>) -> Result<()> {
         let text = text.into();
         if text.is_empty() {
             return Err(Error::InvalidArgument("message is empty"));
+        }
+        if oscar_proto::charset::encode_message(&text).1.len() > MAX_MESSAGE_BYTES {
+            return Err(Error::InvalidArgument(
+                "message too long: over 8000 bytes when encoded",
+            ));
         }
         let message = SendMessage {
             cookie: rand::random(),
@@ -447,9 +464,14 @@ impl Client {
     }
 
     /// Changes the password. Reconnects afterwards use the new one.
+    ///
+    /// The server accepts 6 to 8 bytes, so in practice 6 to 8 ASCII
+    /// characters; anything else fails with [`Error::InvalidArgument`].
     pub async fn change_password(&self, new_password: &str) -> Result<()> {
-        if new_password.is_empty() {
-            return Err(Error::InvalidArgument("password is empty"));
+        if !(6..=8).contains(&new_password.len()) {
+            return Err(Error::InvalidArgument(
+                "password must be 6 to 8 bytes (ASCII characters)",
+            ));
         }
         let replies = self
             .icq(icq::Request::SetPassword {

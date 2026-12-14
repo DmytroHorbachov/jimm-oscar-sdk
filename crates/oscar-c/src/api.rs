@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use oscar_client as sdk;
@@ -31,6 +31,23 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
         .expect("failed to start the tokio runtime")
 });
 
+/// The process that started the runtime. After `fork()` the child inherits
+/// the runtime's memory but not its threads, so it must not touch it.
+static OWNER_PID: OnceLock<u32> = OnceLock::new();
+
+/// Fails in a process forked from the one that started the runtime.
+fn same_process() -> Result<()> {
+    let pid = std::process::id();
+    if *OWNER_PID.get_or_init(|| pid) == pid {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            ErrorKind::Closed,
+            "client used after fork(): connect in the process that uses it",
+        ))
+    }
+}
+
 static CLIENTS: LazyLock<Mutex<HashMap<u64, Arc<Session>>>> = LazyLock::new(Mutex::default);
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
@@ -41,6 +58,7 @@ struct Session {
 }
 
 fn session(handle: u64) -> Result<Arc<Session>> {
+    same_process()?;
     CLIENTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -91,7 +109,11 @@ struct ConnectOptions {
 
 /// Signs on and registers the client. Returns `{"handle": n, "uin": n}`.
 pub fn connect(options: &str) -> Result<Value> {
+    same_process()?;
     let o: ConnectOptions = parse(options)?;
+    if o.request_timeout_ms < 100 {
+        return Err(ApiError::invalid("request_timeout_ms must be at least 100"));
+    }
     let mut config = sdk::Config::new(o.host, o.port)
         .with_tls(o.tls)
         .with_request_timeout(Duration::from_millis(o.request_timeout_ms))
@@ -176,6 +198,12 @@ pub fn close(handle: u64) -> Result<Value> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&handle);
+    if same_process().is_err() {
+        // After fork() dropping the client would wake the parent's runtime
+        // through inherited descriptors. Leave it to the process exit.
+        std::mem::forget(removed);
+        return Ok(Value::Null);
+    }
     if let Some(session) = removed {
         // Already disconnected is fine: the goal is reached either way.
         match RUNTIME.block_on(session.client.disconnect()) {
@@ -325,7 +353,7 @@ fn to_value(value: impl serde::Serialize) -> Result<Value> {
     serde_json::to_value(value).map_err(|e| ApiError::new(ErrorKind::Internal, e.to_string()))
 }
 
-/// Runs one client method. `args` is a JSON object; see `docs/PHP.md`.
+/// Runs one client method. `args` is a JSON object; see `docs/en/PHP.md`.
 pub fn call(handle: u64, method: &str, args: &str) -> Result<Value> {
     let session = session(handle)?;
     RUNTIME.block_on(dispatch(&session.client, method, args))

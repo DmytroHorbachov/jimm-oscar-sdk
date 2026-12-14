@@ -90,6 +90,17 @@ impl TlvList {
         Reader::new(self.get(tag)?).u32_be().ok()
     }
 
+    /// Big-endian unsigned value with `tag`, whatever its width: servers send
+    /// some codes as one byte and others as two or four.
+    pub fn get_uint(&self, tag: u16) -> Option<u32> {
+        match *self.get(tag)? {
+            [b] => Some(u32::from(b)),
+            [a, b] => Some(u32::from(u16::from_be_bytes([a, b]))),
+            [a, b, c, d] => Some(u32::from_be_bytes([a, b, c, d])),
+            _ => None,
+        }
+    }
+
     /// Value with `tag` as text, replacing invalid UTF-8.
     pub fn get_string(&self, tag: u16) -> Option<String> {
         self.get(tag)

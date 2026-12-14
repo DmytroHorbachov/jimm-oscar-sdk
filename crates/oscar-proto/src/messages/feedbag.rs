@@ -29,21 +29,38 @@ pub struct Item {
 
 impl Item {
     /// Decodes one item.
-    pub fn decode(r: &mut Reader<'_>) -> Result<Self> {
+    ///
+    /// The server stores names and aliases as the client sent them: UTF-8
+    /// from modern clients, an 8-bit charset from old ones. Both are decoded
+    /// with `legacy` as the fallback, and the alias is kept as UTF-8, so an
+    /// item written back carries readable text instead of the bytes of
+    /// replacement characters.
+    pub fn decode(r: &mut Reader<'_>, legacy: LegacyCharset) -> Result<Self> {
+        let name = legacy.decode(r.u16_be_prefixed()?);
+        let group_id = r.u16_be()?;
+        let item_id = r.u16_be()?;
+        let class = r.u16_be()?;
+        let mut attrs = TlvList::decode_len_prefixed(r)?;
+        if let Some(alias) = attrs.get(fb::ATTR_ALIAS)
+            && core::str::from_utf8(alias).is_err()
+        {
+            let alias = legacy.decode(alias);
+            attrs.set(crate::tlv::Tlv::new(fb::ATTR_ALIAS, alias));
+        }
         Ok(Self {
-            name: String::from_utf8_lossy(r.u16_be_prefixed()?).into_owned(),
-            group_id: r.u16_be()?,
-            item_id: r.u16_be()?,
-            class: r.u16_be()?,
-            attrs: TlvList::decode_len_prefixed(r)?,
+            name,
+            group_id,
+            item_id,
+            class,
+            attrs,
         })
     }
 
     /// Decodes items until the input ends.
-    pub fn decode_all(r: &mut Reader<'_>) -> Result<Vec<Self>> {
+    pub fn decode_all(r: &mut Reader<'_>, legacy: LegacyCharset) -> Result<Vec<Self>> {
         let mut items = Vec::new();
         while !r.is_empty() {
-            items.push(Self::decode(r)?);
+            items.push(Self::decode(r, legacy)?);
         }
         Ok(items)
     }
@@ -130,10 +147,12 @@ pub struct FeedbagReply {
 }
 
 impl FeedbagReply {
-    pub(crate) fn decode(r: &mut Reader<'_>) -> Result<Self> {
+    pub(crate) fn decode(r: &mut Reader<'_>, legacy: LegacyCharset) -> Result<Self> {
         let version = r.u8()?;
         let count = r.u16_be()?;
-        let items = (0..count).map(|_| Item::decode(r)).collect::<Result<_>>()?;
+        let items = (0..count)
+            .map(|_| Item::decode(r, legacy))
+            .collect::<Result<_>>()?;
         Ok(Self {
             version,
             items,
@@ -339,9 +358,28 @@ mod tests {
         let mut w = Writer::new();
         item.encode(&mut w);
         let bytes = w.into_vec();
-        let decoded = Item::decode(&mut Reader::new(&bytes)).unwrap();
+        let decoded = Item::decode(&mut Reader::new(&bytes), LegacyCharset::default()).unwrap();
         assert_eq!(decoded, item);
         assert_eq!(decoded.alias().as_deref(), Some("Bob"));
         assert_eq!(decoded.order(), [1, 2]);
+    }
+
+    #[test]
+    fn decodes_legacy_names() {
+        // "Друзья" and "Петя" in Windows-1251, as an old client stores them
+        let group = b"\xC4\xF0\xF3\xE7\xFC\xFF";
+        let alias = b"\xCF\xE5\xF2\xFF";
+        let mut w = Writer::new();
+        w.u16_be_prefixed(group)
+            .u16_be(1)
+            .u16_be(0)
+            .u16_be(fb::CLASS_GROUP);
+        [Tlv::new(fb::ATTR_ALIAS, alias.to_vec())]
+            .into_iter()
+            .collect::<TlvList>()
+            .encode_len_prefixed(&mut w);
+        let item = Item::decode(&mut Reader::new(w.as_ref()), LegacyCharset::Windows1251).unwrap();
+        assert_eq!(item.name, "Друзья");
+        assert_eq!(item.alias().as_deref(), Some("Петя"));
     }
 }

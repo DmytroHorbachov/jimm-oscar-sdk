@@ -85,6 +85,20 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    /// Whether the caller stopped waiting for the result (it timed out).
+    pub(crate) fn is_abandoned(&self) -> bool {
+        match self {
+            // a disconnect is carried out whether or not anyone waits
+            Self::Disconnect(_) => false,
+            Self::Send(_, r) | Self::SendMessage(_, r) | Self::SetStatus(_, r) => r.is_closed(),
+            Self::Feedbag(_, r) => r.is_closed(),
+            Self::Icq(_, r) => r.is_closed(),
+            Self::BartUpload { reply, .. } => reply.is_closed(),
+            Self::BartDownload(_, r) => r.is_closed(),
+            Self::Roster(r) => r.is_closed(),
+        }
+    }
+
     /// Answers the command with an error without running it.
     pub(crate) fn fail(self, error: impl Fn() -> Error) {
         // a dropped receiver means the caller gave up; nothing to do
