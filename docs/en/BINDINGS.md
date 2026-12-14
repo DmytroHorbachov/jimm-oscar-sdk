@@ -131,11 +131,21 @@ asyncio.run(main())
 A ready Composer package; its libraries are built by `scripts/build-php.sh`.
 Everything is described in [PHP.md](PHP.md).
 
-## Flutter, Windows, Symbian
+## Go, Java, Dart and Flutter
 
-- **Flutter**: use `oscar-client` through
-  [flutter_rust_bridge](https://cjycode.com/flutter_rust_bridge/). A separate
-  crate for it is planned.
+These wrap the C library from `crates/oscar-c` (`libjimm_oscar_c`), the same
+one the PHP package uses:
+
+| Language | Folder | Guide |
+|---|---|---|
+| Go | `go/` | [GO.md](GO.md) |
+| Java (desktop, server) | `java/` | [JAVA.md](JAVA.md) |
+| Dart, Flutter (Android, iOS) | `dart/`, `flutter/` | [DART.md](DART.md) |
+
+The Flutter plugin's libraries are built by `scripts/build-flutter.sh`.
+
+## Windows, Symbian
+
 - **Windows (C#, Delphi, C++)**: build with `cargo build -p oscar-ffi --release
   --target x86_64-pc-windows-msvc`. For C#, use a third-party UniFFI generator
   (uniffi-bindgen-cs) or the C ABI from `crates/oscar-c` (JSON in and out, see
@@ -150,5 +160,7 @@ Everything is described in [PHP.md](PHP.md).
 | macOS arm64, Python: sign-on, messages, search, errors on a live server | verified |
 | Kotlin and Swift: wrapper generation | verified |
 | `JimmOscar.xcframework` (iOS, simulator, macOS) | builds |
-| Android `.so` | script ready, build not verified |
+| Android `.so` (arm64-v8a, armeabi-v7a, x86_64) | builds |
+| Go, Java, Dart: sign-on, messages, typing, search, profile, errors on a live server | verified |
+| Flutter plugin: example app builds for Android (APK) and iOS | verified |
 | Running inside an app on a phone | not verified |

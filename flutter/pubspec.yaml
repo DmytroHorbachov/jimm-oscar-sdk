@@ -1,0 +1,24 @@
+name: jimm_oscar_flutter
+description: Flutter plugin that bundles the native jimm_oscar library for Android and iOS. Use it with package:jimm_oscar.
+version: 0.2.0
+repository: https://github.com/DmytroHorbachov/jimm-oscar-sdk
+homepage: https://github.com/DmytroHorbachov/jimm-oscar-sdk
+topics: [icq, oscar, chat, ffi]
+
+environment:
+  sdk: ^3.3.0
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  jimm_oscar:
+    path: ../dart
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        ffiPlugin: true
+      ios:
+        ffiPlugin: true

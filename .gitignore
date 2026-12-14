@@ -21,3 +21,12 @@
 # Secrets
 .env
 *.env.local
+
+# Go, Java, Dart and Flutter build output
+/java/build/
+.dart_tool/
+/dart/pubspec.lock
+/flutter/pubspec.lock
+/flutter/example/pubspec.lock
+/flutter/example/*/
+!/flutter/example/lib/

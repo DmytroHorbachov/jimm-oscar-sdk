@@ -362,4 +362,5 @@ environment variables or `.env`: that file is already in `.gitignore`.
 
 Underneath the package is a plain C library with JSON in and out
 (`crates/oscar-c/include/jimm_oscar.h`). Through it the SDK can be used from any
-language with an FFI: Node.js, Ruby, Go, Lua.
+language with an FFI. Ready wrappers on the same library: Go ([GO.md](GO.md)),
+Java ([JAVA.md](JAVA.md)), Dart and Flutter ([DART.md](DART.md)).

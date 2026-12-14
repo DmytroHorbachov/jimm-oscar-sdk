@@ -1,0 +1,16 @@
+name: jimm_oscar
+description: ICQ (OSCAR) client for Dart and Flutter. The protocol runs in a Rust library loaded through dart:ffi.
+version: 0.2.0
+repository: https://github.com/DmytroHorbachov/jimm-oscar-sdk
+homepage: https://github.com/DmytroHorbachov/jimm-oscar-sdk
+topics: [icq, oscar, chat, ffi]
+
+environment:
+  sdk: ^3.3.0
+
+dependencies:
+  ffi: ^2.1.0
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

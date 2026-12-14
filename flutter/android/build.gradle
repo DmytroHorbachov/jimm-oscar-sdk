@@ -1,0 +1,37 @@
+// Ships the prebuilt libjimm_oscar_c.so files from src/main/jniLibs
+// (built by scripts/build-flutter.sh android).
+group 'io.github.dmytrohorbachov.jimm_oscar_flutter'
+version '0.2.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.0'
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'io.github.dmytrohorbachov.jimm_oscar_flutter'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 21
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}

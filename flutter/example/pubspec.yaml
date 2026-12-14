@@ -1,0 +1,13 @@
+name: jimm_oscar_example
+description: Minimal ICQ chat on jimm_oscar_flutter.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.3.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  jimm_oscar_flutter:
+    path: ..

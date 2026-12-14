@@ -2,7 +2,7 @@
 # Runs the project's checks and prints a summary.
 #
 #   scripts/check.sh quick   # no server: fmt, clippy, tests, docs, PHP lint, consistency
-#   scripts/check.sh live    # local open-oscar-server: Rust and PHP live tests
+#   scripts/check.sh live    # local open-oscar-server: Rust, PHP, Go, Java and Dart live tests
 #   scripts/check.sh full    # quick + live
 #   scripts/check.sh smoke   # read-only check on a real server; needs JIMM_* variables
 #
@@ -81,13 +81,44 @@ git_hygiene() {
 
 no_live_credentials_in_tree() {
   # Test accounts (pw1000xx) are fine; real JIMM_* values must come from the environment.
-  ! git grep -nE 'JIMM_(UIN|PASSWORD)=[^ .$"]' -- . ':!scripts/check.sh'
+  ! git grep -nE 'JIMM_(UIN|PASSWORD)=[^ .$"`]' -- . ':!scripts/check.sh'
 }
 
 msrv_check() {
   local msrv
   msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
   cargo +"$msrv" check --workspace --all-targets
+}
+
+# ---- Go, Java, Dart ------------------------------------------------------
+
+NATIVE_LIB="$ROOT/target/release/libjimm_oscar_c.$([[ "$(uname -s)" == Darwin ]] && echo dylib || echo so)"
+
+build_native() {
+  cargo build --release --locked -p oscar-c --features tls
+}
+
+go_checks() {
+  (cd go && test -z "$(gofmt -l .)" && CGO_ENABLED=1 go vet ./... \
+    && env -u OSCAR_TEST_HOST -u OSCAR_TEST_PORT CGO_ENABLED=1 go test -count=1 ./...)
+}
+
+dart_checks() {
+  (cd dart && dart pub get >/dev/null && dart analyze --fatal-infos \
+    && env -u OSCAR_TEST_HOST -u OSCAR_TEST_PORT dart test)
+}
+
+flutter_checks() {
+  (cd flutter && flutter pub get >/dev/null && flutter analyze --no-pub lib)
+}
+
+go_live() {
+  (cd go && CGO_ENABLED=1 JIMM_OSCAR_LIB="$NATIVE_LIB" OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
+    go test -count=1 -run TestLive -v ./...)
+}
+
+dart_live() {
+  (cd dart && JIMM_OSCAR_LIB="$NATIVE_LIB" OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 dart test)
 }
 
 quick() {
@@ -123,6 +154,27 @@ quick() {
   step "docs/ru and docs/en have the same files" docs_have_both_languages
   step "git: no build output or secrets tracked" git_hygiene
   step "git: no real credentials in files" no_live_credentials_in_tree
+
+  if command -v go >/dev/null; then
+    step "Go: gofmt, vet, unit tests" go_checks
+  else
+    skip "Go checks" "go not installed"
+  fi
+  if command -v javac >/dev/null; then
+    step "Java: build (warnings are errors), unit tests" env -u OSCAR_TEST_HOST -u OSCAR_TEST_PORT java/build.sh test
+  else
+    skip "Java checks" "JDK not installed"
+  fi
+  if command -v dart >/dev/null; then
+    step "Dart: analyze, unit tests" dart_checks
+  else
+    skip "Dart checks" "dart not installed"
+  fi
+  if command -v flutter >/dev/null; then
+    step "Flutter plugin: analyze" flutter_checks
+  else
+    skip "Flutter checks" "flutter not installed"
+  fi
 }
 
 # ---- live ----------------------------------------------------------------
@@ -177,6 +229,22 @@ live() {
   else
     skip "PHP live test" "php with FFI not found"
   fi
+
+  # Go, Java and Dart use 3 sign-ons each: one fresh server covers all three.
+  step "build native library" build_native
+  step "restart test server" fresh_server "$src"
+  step "Go live test" go_live
+  if command -v javac >/dev/null; then
+    step "Java live test" env OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 JIMM_OSCAR_LIB="$NATIVE_LIB" java/build.sh test
+  else
+    skip "Java live test" "JDK not installed"
+  fi
+  if command -v dart >/dev/null; then
+    step "Dart live test" dart_live
+  else
+    skip "Dart live test" "dart not installed"
+  fi
+  cp .oscar-test/server.log "$LOG_DIR/server-bindings.log" 2>/dev/null || true
 
   if ls "$LOG_DIR"/server-*.log >/dev/null 2>&1; then
     step "server logged no errors" bash -c "! grep -hE 'level=(ERROR|WARN)' '$LOG_DIR'/server-*.log"

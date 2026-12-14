@@ -1,0 +1,179 @@
+package jimmoscar
+
+import "encoding/json"
+
+// Status is an online status.
+type Status string
+
+// Statuses.
+const (
+	StatusOnline       Status = "online"
+	StatusAway         Status = "away"
+	StatusNotAvailable Status = "not_available"
+	StatusOccupied     Status = "occupied"
+	StatusDoNotDisturb Status = "do_not_disturb"
+	StatusFreeForChat  Status = "free_for_chat"
+	StatusInvisible    Status = "invisible"
+)
+
+// TypingState is a "typing…" notification state.
+type TypingState string
+
+// Typing states.
+const (
+	TypingStopped TypingState = "stopped"
+	TypingPaused  TypingState = "paused"
+	TypingTyping  TypingState = "typing"
+)
+
+// PrivacyList is one of the server-side privacy lists.
+type PrivacyList string
+
+// Privacy lists.
+const (
+	ListVisible   PrivacyList = "visible"
+	ListInvisible PrivacyList = "invisible"
+	ListIgnore    PrivacyList = "ignore"
+)
+
+// PrivacyMode decides who sees this account online.
+type PrivacyMode string
+
+// Privacy modes.
+const (
+	PrivacyAllowAll           PrivacyMode = "allow_all"
+	PrivacyBlockAll           PrivacyMode = "block_all"
+	PrivacyAllowVisibleList   PrivacyMode = "allow_visible_list"
+	PrivacyBlockInvisibleList PrivacyMode = "block_invisible_list"
+	PrivacyAllowContactList   PrivacyMode = "allow_contact_list"
+)
+
+// Options are the optional sign-on settings. Zero values keep the library
+// defaults.
+type Options struct {
+	TLS                  bool   `json:"tls,omitempty"`
+	InitialStatus        Status `json:"initial_status,omitempty"`
+	ClientName           string `json:"client_name,omitempty"`
+	LegacyCharset        string `json:"legacy_charset,omitempty"` // "windows1251" or "latin1"
+	AutoReconnect        *bool  `json:"auto_reconnect,omitempty"`
+	RequestTimeoutMs     uint32 `json:"request_timeout_ms,omitempty"`
+	FetchOfflineMessages *bool  `json:"fetch_offline_messages,omitempty"`
+}
+
+// Bool returns a pointer to b, for the *bool fields of Options.
+func Bool(b bool) *bool { return &b }
+
+// AvatarRef identifies an avatar on the server.
+type AvatarRef struct {
+	Kind  int    `json:"kind"`
+	Flags int    `json:"flags"`
+	Hash  string `json:"hash"`
+}
+
+// Presence is a contact's online state.
+type Presence struct {
+	Online      bool       `json:"online"`
+	Status      *Status    `json:"status"`
+	IdleSeconds *int64     `json:"idle_seconds"`
+	OnlineSince *int64     `json:"online_since"`
+	Avatar      *AvatarRef `json:"avatar"`
+}
+
+// Group is a contact-list group.
+type Group struct {
+	ID       int      `json:"id"`
+	Name     string   `json:"name"`
+	Contacts []uint32 `json:"contacts"`
+}
+
+// Contact is a contact-list entry.
+type Contact struct {
+	UIN                   uint32   `json:"uin"`
+	Alias                 *string  `json:"alias"`
+	DisplayName           string   `json:"display_name"`
+	GroupID               int      `json:"group_id"`
+	AwaitingAuthorization bool     `json:"awaiting_authorization"`
+	Presence              Presence `json:"presence"`
+}
+
+// Roster is the contact list with presence.
+type Roster struct {
+	Groups      []Group    `json:"groups"`
+	Contacts    []Contact  `json:"contacts"`
+	Visible     []uint32   `json:"visible"`
+	Invisible   []uint32   `json:"invisible"`
+	Ignored     []uint32   `json:"ignored"`
+	PrivacyMode string     `json:"privacy_mode"`
+	OwnAvatar   *AvatarRef `json:"own_avatar"`
+}
+
+// Event types returned by Poll.
+const (
+	EventConnected              = "connected"
+	EventRosterLoaded           = "roster_loaded"
+	EventRosterChanged          = "roster_changed"
+	EventPresenceChanged        = "presence_changed"
+	EventMessage                = "message"
+	EventMessageAcked           = "message_acked"
+	EventTyping                 = "typing"
+	EventAuthorizationRequested = "authorization_requested"
+	EventAuthorizationReplied   = "authorization_replied"
+	EventAddedBy                = "added_by"
+	EventWarned                 = "warned"
+	EventRateLimited            = "rate_limited"
+	EventDisconnected           = "disconnected"
+	EventReconnecting           = "reconnecting"
+)
+
+// Event is one item from Poll. Fields that do not apply to Type are zero;
+// Raw holds the whole JSON object for fields this struct does not cover.
+type Event struct {
+	Type string `json:"type"`
+
+	// connected, presence_changed, typing, authorization_*, added_by
+	UIN    uint32 `json:"uin"`
+	Status Status `json:"status"`
+
+	// message
+	Sender  uint32 `json:"sender"`
+	Text    string `json:"text"`
+	Kind    string `json:"kind"`    // "text", "auto_reply" or "url"
+	SentAt  *int64 `json:"sent_at"` // Unix time; nil for a message that just arrived
+	Offline bool   `json:"offline"`
+
+	// message_acked
+	To uint32 `json:"to"`
+
+	// typing
+	State TypingState `json:"state"`
+
+	// authorization_requested, authorization_replied, disconnected
+	Reason  string `json:"reason"`
+	Granted bool   `json:"granted"`
+	Message string `json:"message"`
+
+	// roster_loaded, roster_changed
+	Roster *Roster `json:"roster"`
+
+	// presence_changed
+	Presence *Presence `json:"presence"`
+
+	// warned
+	Level int `json:"level"`
+
+	// reconnecting
+	Attempt int   `json:"attempt"`
+	DelayMs int64 `json:"delay_ms"`
+
+	Raw json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON keeps the raw object next to the decoded fields.
+func (e *Event) UnmarshalJSON(b []byte) error {
+	type plain Event
+	if err := json.Unmarshal(b, (*plain)(e)); err != nil {
+		return err
+	}
+	e.Raw = append(e.Raw[:0], b...)
+	return nil
+}

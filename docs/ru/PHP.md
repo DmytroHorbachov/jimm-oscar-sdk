@@ -359,4 +359,5 @@ JIMM_UIN=... JIMM_PASSWORD=... php php/tests/smoke_test.php
 
 Под пакетом лежит обычная C-библиотека с JSON на входе и выходе
 (`crates/oscar-c/include/jimm_oscar.h`). Через неё SDK можно подключить
-к любому языку с FFI: Node.js, Ruby, Go, Lua.
+к любому языку с FFI. Готовые обёртки над той же библиотекой: Go ([GO.md](GO.md)),
+Java ([JAVA.md](JAVA.md)), Dart и Flutter ([DART.md](DART.md)).

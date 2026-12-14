@@ -1,0 +1,142 @@
+package jimmoscar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestErrorIs(t *testing.T) {
+	err := error(&Error{Kind: KindNotFound, Message: "no such contact"})
+	if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrClosed) {
+		t.Fatal("errors.Is does not match by kind")
+	}
+	if !Retryable(&Error{Kind: KindTimeout}) || Retryable(err) {
+		t.Fatal("Retryable")
+	}
+}
+
+func TestEventDecode(t *testing.T) {
+	raw := `{"type":"message","sender":100002,"text":"Привет","kind":"text","sent_at":null,"offline":false}`
+	var ev Event
+	if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Type != EventMessage || ev.Sender != 100002 || ev.Text != "Привет" || ev.SentAt != nil {
+		t.Fatalf("decoded %+v", ev)
+	}
+	if string(ev.Raw) != raw {
+		t.Fatal("Raw not kept")
+	}
+}
+
+// Live test against a local open-oscar-server:
+//
+//	scripts/test-server.sh start
+//	JIMM_OSCAR_LIB=$PWD/target/release/libjimm_oscar_c.dylib \
+//	OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 go test ./...
+func TestLive(t *testing.T) {
+	host := os.Getenv("OSCAR_TEST_HOST")
+	port, _ := strconv.Atoi(os.Getenv("OSCAR_TEST_PORT"))
+	if host == "" || port == 0 {
+		t.Skip("set OSCAR_TEST_HOST and OSCAR_TEST_PORT")
+	}
+
+	v, err := Version()
+	if err != nil || !regexp.MustCompile(`^\d+\.\d+\.\d+`).MatchString(v) {
+		t.Fatalf("version %q: %v", v, err)
+	}
+
+	alice, err := Connect(host, uint16(port), 100001, "pw100001", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alice.Close()
+	bob, err := Connect(host, uint16(port), 100002, "pw100002", &Options{InitialStatus: StatusAway})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bob.Close()
+	if alice.UIN() != 100001 || bob.UIN() != 100002 {
+		t.Fatal("UINs")
+	}
+
+	waitFor := func(c *Client, match func(Event) bool) *Event {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for ev, err := range c.Events(ctx) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if match(ev) {
+				return &ev
+			}
+		}
+		return nil
+	}
+
+	if ev := waitFor(bob, func(e Event) bool { return e.Type == EventConnected }); ev == nil || ev.Status != StatusAway {
+		t.Fatalf("connected event: %+v", ev)
+	}
+
+	roster, err := alice.Roster()
+	if err != nil || roster.PrivacyMode == "" {
+		t.Fatalf("roster %+v: %v", roster, err)
+	}
+
+	text := "Привет из Go 👋 " + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := alice.SendMessage(100002, text); err != nil {
+		t.Fatal(err)
+	}
+	msg := waitFor(bob, func(e Event) bool { return e.Type == EventMessage && e.Text == text })
+	if msg == nil || msg.Sender != 100001 || msg.Kind != "text" || msg.Offline {
+		t.Fatalf("message: %+v", msg)
+	}
+
+	if err := bob.SetTyping(100001, TypingTyping); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitFor(alice, func(e Event) bool { return e.Type == EventTyping && e.UIN == 100002 }); ev == nil || ev.State != TypingTyping {
+		t.Fatalf("typing: %+v", ev)
+	}
+
+	hits, err := alice.SearchByUIN(100002)
+	if err != nil || len(hits) != 1 || hits[0]["uin"] != float64(100002) {
+		t.Fatalf("search: %v %v", hits, err)
+	}
+
+	if err := alice.UpdateNotes("Go test notes"); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := alice.Profile(100001); err != nil || p.Notes != "Go test notes" {
+		t.Fatalf("profile %+v: %v", p, err)
+	}
+
+	if err := alice.RemoveContact(999999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove unknown contact: %v", err)
+	}
+	if err := alice.SendMessage(0, "x"); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("UIN 0: %v", err)
+	}
+	if err := alice.Call("no_such_method", nil, nil); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("unknown method: %v", err)
+	}
+	if _, err := Connect(host, uint16(port), 100003, "wrong-pw", &Options{AutoReconnect: Bool(false)}); !errors.Is(err, ErrLoginRefused) {
+		t.Fatalf("wrong password: %v", err)
+	}
+
+	if err := bob.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.Close(); err != nil {
+		t.Fatal("second close:", err)
+	}
+	if err := bob.SendMessage(100001, "x"); !errors.Is(err, ErrClosed) {
+		t.Fatalf("call after close: %v", err)
+	}
+}

@@ -5,7 +5,7 @@
 jimm-oscar-sdk is a client SDK for ICQ over the OSCAR protocol, built for
 [open-oscar-server](https://github.com/mk6i/open-oscar-server) (expected in the
 sibling folder `../open-oscar-server`). Rust core, with bindings for Kotlin,
-Swift, Python (UniFFI) and PHP (C ABI + FFI).
+Swift, Python (UniFFI), and PHP, Go, Java, Dart/Flutter (C ABI + FFI).
 
 ## Quick commands
 
@@ -20,6 +20,7 @@ Swift, Python (UniFFI) and PHP (C ABI + FFI).
 | Local test server | `scripts/test-server.sh start` / `stop` |
 | PHP native libraries | `scripts/build-php.sh host` |
 | Kotlin/Swift/Python bindings | `scripts/build-bindings.sh host\|android\|apple` |
+| Flutter plugin libraries | `scripts/build-flutter.sh android\|ios` |
 
 Before handing work back, run the `check` skill (`.claude/skills/check`),
 or `scripts/check.sh` directly.
@@ -33,6 +34,10 @@ or `scripts/check.sh` directly.
 | `crates/oscar-ffi` | UniFFI bindings. Type translation only, no logic. |
 | `crates/oscar-c` | C ABI with JSON in and out; numeric handles, `jimm_poll` instead of callbacks. `unsafe` is allowed only in `src/ffi.rs`. |
 | `php/` | Composer package `jimm/oscar` (PHP 8.1+, FFI). Prebuilt libraries in `php/lib/<os>-<arch>/`. |
+| `go/` | Go package (cgo, loads `libjimm_oscar_c` with `dlopen`). |
+| `java/` | Java package (JNA); `java/build.sh` builds and tests without Maven. |
+| `dart/` | Dart package (`dart:ffi`); every call runs on a helper isolate. |
+| `flutter/` | Flutter plugin bundling `libjimm_oscar_c` for Android and iOS (`scripts/build-flutter.sh`). |
 | `docs/ru`, `docs/en` | The same documents in Russian and English. |
 
 ## Conventions
@@ -51,7 +56,9 @@ or `scripts/check.sh` directly.
 - PHP: `declare(strict_types=1)`, PSR-4 (`Jimm\Oscar\` → `php/src/`), enums
   for fixed sets, exceptions extend `Exception\OscarException`.
 - The C header `crates/oscar-c/include/jimm_oscar.h` and the `HEADER` in
-  `php/src/Native.php` must declare the same functions.
+  `php/src/Native.php` must declare the same functions; `go/native.go`,
+  `java/.../NativeLib.java` and `dart/lib/src/native.dart` bind the same set.
+- A new client method goes into every wrapper: PHP, Go, Java, Dart.
 
 ## Protocol work
 

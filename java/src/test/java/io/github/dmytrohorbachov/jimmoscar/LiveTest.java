@@ -1,0 +1,125 @@
+package io.github.dmytrohorbachov.jimmoscar;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
+
+/**
+ * Unit checks plus an end-to-end test against a local open-oscar-server.
+ * Runs without a test framework; exits with 1 on the first failure.
+ *
+ * <pre>
+ * scripts/test-server.sh start
+ * OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 java/run-tests.sh
+ * </pre>
+ */
+public final class LiveTest {
+    private static int passed;
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            System.err.println("FAIL: " + what);
+            System.exit(1);
+        }
+        passed++;
+        System.out.println("ok   " + what);
+    }
+
+    private static void throwsKind(ErrorKind kind, Runnable r, String what) {
+        try {
+            r.run();
+        } catch (OscarException e) {
+            check(e.kind() == kind, what + " -> " + e.kind() + " (" + e.getMessage() + ")");
+            return;
+        }
+        check(false, what + ": no exception");
+    }
+
+    private static Event waitFor(JimmClient c, Predicate<Event> match) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (System.nanoTime() < deadline) {
+            for (Event e : c.poll(Duration.ofMillis(500))) {
+                if (match.test(e)) {
+                    return e;
+                }
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void unit() {
+        Map<String, Object> m = (Map<String, Object>) Json.parse(
+                "{\"a\":[1,-2.5e1,true,null],\"s\":\"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442 \\ud83d\\udc4b\\n\"}");
+        List<Object> a = (List<Object>) m.get("a");
+        check(a.get(0).equals(1L) && a.get(1).equals(-25.0) && a.get(2) == Boolean.TRUE && a.get(3) == null,
+                "JSON numbers, booleans, null");
+        check("Привет 👋\n".equals(m.get("s")), "JSON unicode escapes and surrogate pairs");
+        String w = Json.write(Map.of("t", "Привет \"q\"\n", "st", Status.AWAY));
+        check(((Map<String, Object>) Json.parse(w)).get("t").equals("Привет \"q\"\n"), "JSON round trip");
+        check(w.contains("\"away\""), "enums go on the wire as strings");
+        boolean bad = false;
+        try {
+            Json.parse("{\"a\":1,}");
+        } catch (IllegalArgumentException e) {
+            bad = true;
+        }
+        check(bad, "invalid JSON is rejected");
+    }
+
+    public static void main(String[] argv) {
+        unit();
+
+        String host = System.getenv("OSCAR_TEST_HOST");
+        String portEnv = System.getenv("OSCAR_TEST_PORT");
+        if (host == null || host.isEmpty() || portEnv == null || portEnv.isEmpty()) {
+            System.out.println("live part skipped: set OSCAR_TEST_HOST and OSCAR_TEST_PORT");
+            return;
+        }
+        int port = Integer.parseInt(portEnv);
+
+        check(JimmClient.nativeVersion().matches("^\\d+\\.\\d+\\.\\d+.*"), "native version " + JimmClient.nativeVersion());
+
+        try (JimmClient alice = JimmClient.connect(host, port, 100001, "pw100001", null);
+             JimmClient bob = JimmClient.connect(host, port, 100002, "pw100002",
+                     new Options().initialStatus(Status.AWAY))) {
+            check(alice.uin() == 100001 && bob.uin() == 100002, "both accounts signed on");
+
+            Event connected = waitFor(bob, e -> Event.TYPE_CONNECTED.equals(e.type()));
+            check(connected != null && "away".equals(connected.getString("status")), "connected event with initial status");
+
+            Map<String, Object> roster = alice.roster();
+            check(roster.containsKey("groups") && roster.containsKey("privacy_mode"), "roster shape");
+
+            String text = "Привет из Java 👋 " + Long.toString(System.nanoTime(), 36);
+            alice.sendMessage(100002, text);
+            Event msg = waitFor(bob, e -> Event.TYPE_MESSAGE.equals(e.type()) && text.equals(e.text()));
+            check(msg != null, "Cyrillic and emoji message delivered");
+            check(msg.sender() == 100001 && "text".equals(msg.kind()) && !msg.offline(), "message fields");
+
+            bob.setTyping(100001, TypingState.TYPING);
+            Event typing = waitFor(alice, e -> Event.TYPE_TYPING.equals(e.type()) && e.uin() == 100002);
+            check(typing != null && "typing".equals(typing.getString("state")), "typing notification");
+
+            List<Map<String, Object>> hits = alice.searchByUin(100002);
+            check(hits.size() == 1 && Long.valueOf(100002).equals(hits.get(0).get("uin")), "search by UIN");
+
+            alice.updateNotes("Java test notes");
+            check("Java test notes".equals(alice.profile(100001).get("notes")), "profile round trip");
+
+            throwsKind(ErrorKind.NOT_FOUND, () -> alice.removeContact(999999), "remove unknown contact");
+            throwsKind(ErrorKind.INVALID_ARGUMENT, () -> alice.sendMessage(0, "x"), "UIN 0");
+            throwsKind(ErrorKind.INVALID_ARGUMENT, () -> alice.call("no_such_method", null), "unknown method");
+            throwsKind(ErrorKind.LOGIN_REFUSED,
+                    () -> JimmClient.connect(host, port, 100003, "wrong-pw", new Options().autoReconnect(false)),
+                    "wrong password");
+
+            bob.close();
+            bob.close();
+            check(true, "close twice is fine");
+            throwsKind(ErrorKind.CLOSED, () -> bob.sendMessage(100001, "x"), "call after close");
+        }
+        System.out.println("\nall " + passed + " checks passed");
+    }
+}

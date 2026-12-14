@@ -1,0 +1,331 @@
+// Package jimmoscar is an ICQ (OSCAR) client for Go.
+//
+// The protocol runs in the native library libjimm_oscar_c (Rust), loaded at
+// run time; see Load for where it is looked for. A Client is safe for use
+// from several goroutines: one goroutine may Poll while others send.
+//
+//	c, err := jimmoscar.Connect("127.0.0.1", 5190, 100001, "secret", nil)
+//	if err != nil { ... }
+//	defer c.Close()
+//	for ev, err := range c.Events(ctx) { ... } // or a loop over c.Poll
+//
+// Every method returns *Error on failure; test it with errors.Is against
+// ErrNotFound, ErrClosed and the other sentinels. Event and data shapes are
+// in docs/en/GO.md.
+package jimmoscar
+
+import (
+	"context"
+	"encoding/base64"
+	"sync/atomic"
+	"time"
+)
+
+// Client is a signed-on ICQ account.
+type Client struct {
+	handle uint64
+	uin    uint32
+	closed atomic.Bool
+}
+
+// Connect signs on and blocks until the contact list is loaded. opts may be
+// nil. After a network failure the client reconnects by itself and reports
+// disconnected and reconnecting events.
+func Connect(host string, port uint16, uin uint32, password string, opts *Options) (*Client, error) {
+	if opts == nil {
+		opts = &Options{}
+	}
+	args := struct {
+		Host     string `json:"host"`
+		Port     uint16 `json:"port"`
+		UIN      uint32 `json:"uin"`
+		Password string `json:"password"`
+		*Options
+	}{host, port, uin, password, opts}
+
+	var out struct {
+		Handle uint64 `json:"handle"`
+		UIN    uint32 `json:"uin"`
+	}
+	if err := nativeConnect(args, &out); err != nil {
+		return nil, err
+	}
+	return &Client{handle: out.Handle, uin: out.UIN}, nil
+}
+
+// UIN is the account's own UIN.
+func (c *Client) UIN() uint32 { return c.uin }
+
+// Poll returns the events that arrived, waiting up to timeout for the
+// first. An empty slice means nothing happened; timeout 0 never waits.
+// It returns ErrClosed once the client has stopped for good.
+func (c *Client) Poll(timeout time.Duration, maxEvents int) ([]Event, error) {
+	if c.closed.Load() {
+		return nil, &Error{Kind: KindClosed, Message: "client is closed"}
+	}
+	if maxEvents <= 0 {
+		maxEvents = 100
+	}
+	ms := timeout.Milliseconds()
+	if ms < 0 {
+		ms = 0
+	} else if ms > 1<<31 {
+		ms = 1 << 31
+	}
+	var events []Event
+	if err := nativePoll(c.handle, uint32(ms), uint32(maxEvents), &events); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// Events yields events until ctx is done or the client is closed. A
+// non-nil error is the last item, except for ErrClosed, which simply ends
+// the sequence. Use it with range-over-func (Go 1.23+):
+//
+//	for ev, err := range c.Events(ctx) { ... }
+func (c *Client) Events(ctx context.Context) func(yield func(Event, error) bool) {
+	return func(yield func(Event, error) bool) {
+		for ctx.Err() == nil {
+			events, err := c.Poll(500*time.Millisecond, 100)
+			if err != nil {
+				if !isClosed(err) {
+					yield(Event{}, err)
+				}
+				return
+			}
+			for _, ev := range events {
+				if !yield(ev, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func isClosed(err error) bool {
+	e, ok := err.(*Error)
+	return ok && e.Kind == KindClosed
+}
+
+// Close signs off. It is safe to call more than once.
+func (c *Client) Close() error {
+	if c.closed.Swap(true) {
+		return nil
+	}
+	return nativeClose(c.handle)
+}
+
+// Call runs a native method by name, for methods this type does not wrap.
+// args is any value that encodes to a JSON object; the result is decoded
+// into out unless out is nil. Method names: docs/en/PHP.md.
+func (c *Client) Call(method string, args any, out any) error {
+	if c.closed.Load() {
+		return &Error{Kind: KindClosed, Message: "client is closed"}
+	}
+	return nativeCall(c.handle, method, args, out)
+}
+
+type m = map[string]any
+
+// SetStatus changes the online status.
+func (c *Client) SetStatus(s Status) error { return c.Call("set_status", m{"status": s}, nil) }
+
+// SetIdle reports idle time; 0 clears it.
+func (c *Client) SetIdle(seconds uint32) error {
+	return c.Call("set_idle", m{"seconds": seconds}, nil)
+}
+
+// SendMessage sends a text message: up to 8000 bytes as encoded on the wire.
+// A TimeoutError means the message may still have been delivered.
+func (c *Client) SendMessage(to uint32, text string) error {
+	return c.Call("send_message", m{"to": to, "text": text}, nil)
+}
+
+// SetTyping sends a "typing…" notification.
+func (c *Client) SetTyping(to uint32, state TypingState) error {
+	return c.Call("set_typing", m{"to": to, "state": state}, nil)
+}
+
+// Roster returns the contact list with presence.
+func (c *Client) Roster() (*Roster, error) {
+	var r Roster
+	if err := c.Call("roster", nil, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// AddContact adds a contact. It returns "added", or
+// "authorization_requested" when the user requires authorization and a
+// request with authMessage was sent. alias may be empty.
+func (c *Client) AddContact(uin uint32, groupID int, alias, authMessage string) (string, error) {
+	args := m{"uin": uin, "group_id": groupID, "alias": nil, "auth_message": authMessage}
+	if alias != "" {
+		args["alias"] = alias
+	}
+	var out string
+	err := c.Call("add_contact", args, &out)
+	return out, err
+}
+
+// RemoveContact removes a contact.
+func (c *Client) RemoveContact(uin uint32) error {
+	return c.Call("remove_contact", m{"uin": uin}, nil)
+}
+
+// RenameContact sets an alias; an empty alias clears it.
+func (c *Client) RenameContact(uin uint32, alias string) error {
+	var a any
+	if alias != "" {
+		a = alias
+	}
+	return c.Call("rename_contact", m{"uin": uin, "alias": a}, nil)
+}
+
+// MoveContact moves a contact to another group.
+func (c *Client) MoveContact(uin uint32, groupID int) error {
+	return c.Call("move_contact", m{"uin": uin, "group_id": groupID}, nil)
+}
+
+// AddGroup creates a group and returns its id.
+func (c *Client) AddGroup(name string) (int, error) {
+	var id int
+	err := c.Call("add_group", m{"name": name}, &id)
+	return id, err
+}
+
+// RenameGroup renames a group.
+func (c *Client) RenameGroup(id int, name string) error {
+	return c.Call("rename_group", m{"id": id, "name": name}, nil)
+}
+
+// RemoveGroup deletes a group. It must be empty.
+func (c *Client) RemoveGroup(id int) error { return c.Call("remove_group", m{"id": id}, nil) }
+
+// RequestAuthorization asks a user for authorization.
+func (c *Client) RequestAuthorization(uin uint32, message string) error {
+	return c.Call("request_authorization", m{"uin": uin, "message": message}, nil)
+}
+
+// RespondAuthorization answers an authorization_requested event.
+func (c *Client) RespondAuthorization(uin uint32, grant bool, message string) error {
+	return c.Call("respond_authorization", m{"uin": uin, "grant": grant, "message": message}, nil)
+}
+
+// PreAuthorize lets uin add this account without asking first.
+func (c *Client) PreAuthorize(uin uint32) error {
+	return c.Call("pre_authorize", m{"uin": uin}, nil)
+}
+
+// RemoveSelfFrom removes this account from uin's contact list.
+func (c *Client) RemoveSelfFrom(uin uint32) error {
+	return c.Call("remove_self_from", m{"uin": uin}, nil)
+}
+
+// AddToList puts uin on a privacy list.
+func (c *Client) AddToList(list PrivacyList, uin uint32) error {
+	return c.Call("add_to_list", m{"list": list, "uin": uin}, nil)
+}
+
+// RemoveFromList takes uin off a privacy list.
+func (c *Client) RemoveFromList(list PrivacyList, uin uint32) error {
+	return c.Call("remove_from_list", m{"list": list, "uin": uin}, nil)
+}
+
+// SetPrivacyMode decides who sees this account online.
+func (c *Client) SetPrivacyMode(mode PrivacyMode) error {
+	return c.Call("set_privacy_mode", m{"mode": mode}, nil)
+}
+
+// SetAuthRequired sets whether others must ask before adding this account.
+func (c *Client) SetAuthRequired(required, webAware bool) error {
+	return c.Call("set_auth_required", m{"auth_required": required, "web_aware": webAware}, nil)
+}
+
+// SearchByUIN looks a user up by UIN. Each result is a JSON object as
+// listed in docs/en/PHP.md.
+func (c *Client) SearchByUIN(uin uint32) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.Call("search_by_uin", m{"uin": uin}, &out)
+	return out, err
+}
+
+// SearchByEmail finds users who published their e-mail.
+func (c *Client) SearchByEmail(email string) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.Call("search_by_email", m{"email": email}, &out)
+	return out, err
+}
+
+// SearchByName finds users by name; empty strings are ignored.
+func (c *Client) SearchByName(first, last, nickname string) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.Call("search_by_name", m{"first_name": first, "last_name": last, "nickname": nickname}, &out)
+	return out, err
+}
+
+// Profile is every section of a user's profile.
+type Profile struct {
+	Basic map[string]any `json:"basic"`
+	More  map[string]any `json:"more"`
+	Work  map[string]any `json:"work"`
+	Notes string         `json:"notes"`
+}
+
+// Profile returns a user's profile.
+func (c *Client) Profile(uin uint32) (*Profile, error) {
+	var p Profile
+	if err := c.Call("profile", m{"uin": uin}, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// UpdateBasicInfo replaces the basic section of own profile. Missing fields
+// become empty: start from Profile(own UIN).Basic and change what you need.
+func (c *Client) UpdateBasicInfo(basic map[string]any) error {
+	return c.Call("update_basic_info", basic, nil)
+}
+
+// UpdateMoreInfo replaces the personal section (age, gender, birthday, homepage).
+func (c *Client) UpdateMoreInfo(more map[string]any) error {
+	return c.Call("update_more_info", more, nil)
+}
+
+// UpdateWorkInfo replaces the work section.
+func (c *Client) UpdateWorkInfo(work map[string]any) error {
+	return c.Call("update_work_info", work, nil)
+}
+
+// UpdateNotes sets "about me".
+func (c *Client) UpdateNotes(notes string) error {
+	return c.Call("update_notes", m{"notes": notes}, nil)
+}
+
+// ChangePassword changes the password: 6 to 8 bytes.
+func (c *Client) ChangePassword(password string) error {
+	return c.Call("change_password", m{"password": password}, nil)
+}
+
+// SetAvatar uploads and sets the avatar: JPEG, GIF or PNG, up to 64 KiB.
+func (c *Client) SetAvatar(image []byte) (*AvatarRef, error) {
+	var ref AvatarRef
+	if err := c.Call("set_avatar", m{"image": base64.StdEncoding.EncodeToString(image)}, &ref); err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
+
+// FetchAvatar downloads a contact's avatar; take ref from its Presence.
+func (c *Client) FetchAvatar(uin uint32, ref AvatarRef) ([]byte, error) {
+	var b64 string
+	if err := c.Call("fetch_avatar", m{"uin": uin, "avatar": ref}, &b64); err != nil {
+		return nil, err
+	}
+	img, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, &Error{Kind: KindInternal, Message: "invalid image encoding from the native library"}
+	}
+	return img, nil
+}

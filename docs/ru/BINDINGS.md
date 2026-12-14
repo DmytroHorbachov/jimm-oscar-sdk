@@ -130,11 +130,21 @@ asyncio.run(main())
 Готовый Composer-пакет, библиотеки собираются `scripts/build-php.sh`.
 Всё описано в [PHP.md](PHP.md).
 
-## Flutter, Windows, Symbian
+## Go, Java, Dart и Flutter
 
-- **Flutter**: подключать `oscar-client` через
-  [flutter_rust_bridge](https://cjycode.com/flutter_rust_bridge/). Отдельный
-  крейт для этого в планах.
+Это обёртки над C-библиотекой из `crates/oscar-c` (`libjimm_oscar_c`), той же,
+что использует PHP-пакет:
+
+| Язык | Папка | Руководство |
+|---|---|---|
+| Go | `go/` | [GO.md](GO.md) |
+| Java (десктоп, сервер) | `java/` | [JAVA.md](JAVA.md) |
+| Dart, Flutter (Android, iOS) | `dart/`, `flutter/` | [DART.md](DART.md) |
+
+Библиотеки для Flutter-плагина собирает `scripts/build-flutter.sh`.
+
+## Windows, Symbian
+
 - **Windows (C#, Delphi, C++)**: собрать `cargo build -p oscar-ffi --release
   --target x86_64-pc-windows-msvc`. Для C# подходят сторонние генераторы
   UniFFI (uniffi-bindgen-cs) или C ABI из `crates/oscar-c`
@@ -148,5 +158,7 @@ asyncio.run(main())
 | macOS arm64, Python: вход, сообщения, поиск, ошибки на живом сервере | проверено |
 | Kotlin и Swift: генерация обёрток | проверено |
 | `JimmOscar.xcframework` (iOS, симулятор, macOS) | собирается |
-| Android `.so` | скрипт готов, сборка не проверялась |
+| Android `.so` (arm64-v8a, armeabi-v7a, x86_64) | собирается |
+| Go, Java, Dart: вход, сообщения, «печатает», поиск, профиль, ошибки на живом сервере | проверено |
+| Flutter-плагин: пример собирается под Android (APK) и iOS | проверено |
 | Запуск в приложении на телефоне | не проверялся |

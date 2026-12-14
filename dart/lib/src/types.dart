@@ -1,0 +1,145 @@
+/// An online status.
+enum Status {
+  online('online'),
+  away('away'),
+  notAvailable('not_available'),
+  occupied('occupied'),
+  doNotDisturb('do_not_disturb'),
+  freeForChat('free_for_chat'),
+  invisible('invisible');
+
+  const Status(this.wire);
+  final String wire;
+
+  /// The status for a wire value, or null.
+  static Status? fromWire(Object? wire) => values.where((s) => s.wire == wire).firstOrNull;
+}
+
+/// A "typing…" notification state.
+enum TypingState {
+  stopped('stopped'),
+  paused('paused'),
+  typing('typing');
+
+  const TypingState(this.wire);
+  final String wire;
+
+  static TypingState? fromWire(Object? wire) => values.where((s) => s.wire == wire).firstOrNull;
+}
+
+/// A server-side privacy list.
+enum PrivacyList {
+  visible('visible'),
+  invisible('invisible'),
+  ignore('ignore');
+
+  const PrivacyList(this.wire);
+  final String wire;
+}
+
+/// Who sees this account online.
+enum PrivacyMode {
+  allowAll('allow_all'),
+  blockAll('block_all'),
+  allowVisibleList('allow_visible_list'),
+  blockInvisibleList('block_invisible_list'),
+  allowContactList('allow_contact_list');
+
+  const PrivacyMode(this.wire);
+  final String wire;
+}
+
+/// Optional sign-on settings. Null values keep the library defaults.
+class ConnectOptions {
+  const ConnectOptions({
+    this.tls,
+    this.initialStatus,
+    this.clientName,
+    this.legacyCharset,
+    this.autoReconnect,
+    this.requestTimeout,
+    this.fetchOfflineMessages,
+  });
+
+  final bool? tls;
+  final Status? initialStatus;
+  final String? clientName;
+
+  /// `windows1251` (default) or `latin1`.
+  final String? legacyCharset;
+  final bool? autoReconnect;
+  final Duration? requestTimeout;
+  final bool? fetchOfflineMessages;
+
+  Map<String, Object?> toJson() => {
+        if (tls != null) 'tls': tls,
+        if (initialStatus != null) 'initial_status': initialStatus!.wire,
+        if (clientName != null) 'client_name': clientName,
+        if (legacyCharset != null) 'legacy_charset': legacyCharset,
+        if (autoReconnect != null) 'auto_reconnect': autoReconnect,
+        if (requestTimeout != null) 'request_timeout_ms': requestTimeout!.inMilliseconds,
+        if (fetchOfflineMessages != null) 'fetch_offline_messages': fetchOfflineMessages,
+      };
+}
+
+/// Event types; see [OscarEvent.type].
+abstract final class EventType {
+  static const connected = 'connected';
+  static const rosterLoaded = 'roster_loaded';
+  static const rosterChanged = 'roster_changed';
+  static const presenceChanged = 'presence_changed';
+  static const message = 'message';
+  static const messageAcked = 'message_acked';
+  static const typing = 'typing';
+  static const authorizationRequested = 'authorization_requested';
+  static const authorizationReplied = 'authorization_replied';
+  static const addedBy = 'added_by';
+  static const warned = 'warned';
+  static const rateLimited = 'rate_limited';
+  static const disconnected = 'disconnected';
+  static const reconnecting = 'reconnecting';
+}
+
+/// One event. [type] is an [EventType] constant; the fields per type are
+/// listed in docs/en/DART.md and are in [data].
+class OscarEvent {
+  OscarEvent(this.data);
+
+  /// All fields as decoded JSON.
+  final Map<String, Object?> data;
+
+  String get type => data['type'] as String;
+
+  /// `message`: the sender's UIN.
+  int get sender => (data['sender'] as int?) ?? 0;
+
+  /// `message`: the text.
+  String get text => (data['text'] as String?) ?? '';
+
+  /// `message`: `text`, `auto_reply` or `url`.
+  String? get kind => data['kind'] as String?;
+
+  /// `message`: whether it arrived while we were offline.
+  bool get offline => data['offline'] == true;
+
+  /// `message`: when it was sent, or null if it just arrived.
+  DateTime? get sentAt {
+    final t = data['sent_at'];
+    return t is int ? DateTime.fromMillisecondsSinceEpoch(t * 1000, isUtc: true) : null;
+  }
+
+  /// The `uin` field of presence, typing and authorization events.
+  int get uin => (data['uin'] as int?) ?? 0;
+
+  /// `connected`: own status.
+  Status? get status => Status.fromWire(data['status']);
+
+  /// `typing`: the state.
+  TypingState? get typingState => TypingState.fromWire(data['state']);
+
+  /// `disconnected` and authorization events.
+  String? get reason => data['reason'] as String?;
+
+  @override
+  String toString() => 'OscarEvent($data)';
+}

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.dmytrohorbachov</groupId>
+    <artifactId>jimm-oscar</artifactId>
+    <version>0.2.0</version>
+    <packaging>jar</packaging>
+
+    <name>jimm-oscar</name>
+    <description>ICQ (OSCAR) client for Java. The protocol runs in a Rust library loaded through JNA.</description>
+    <url>https://github.com/DmytroHorbachov/jimm-oscar-sdk</url>
+    <licenses>
+        <license>
+            <name>MIT</name>
+            <url>https://opensource.org/licenses/MIT</url>
+        </license>
+    </licenses>
+
+    <properties>
+        <maven.compiler.release>11</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>net.java.dev.jna</groupId>
+            <artifactId>jna</artifactId>
+            <version>5.17.0</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- The prebuilt native libraries go into the jar under JNA's
+             platform folders, so Native.load finds them without setup. -->
+        <resources>
+            <resource>
+                <directory>../php/lib/linux-x86_64</directory>
+                <targetPath>linux-x86-64</targetPath>
+            </resource>
+            <resource>
+                <directory>../php/lib/linux-aarch64</directory>
+                <targetPath>linux-aarch64</targetPath>
+            </resource>
+            <resource>
+                <directory>../php/lib/macos-aarch64</directory>
+                <targetPath>darwin-aarch64</targetPath>
+            </resource>
+        </resources>
+    </build>
+</project>

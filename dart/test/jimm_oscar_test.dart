@@ -1,0 +1,91 @@
+// Unit tests, plus a live test against a local open-oscar-server:
+//
+//   scripts/test-server.sh start
+//   JIMM_OSCAR_LIB=$PWD/target/release/libjimm_oscar_c.dylib \
+//   OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 dart test   # in dart/
+import 'dart:async';
+import 'dart:io';
+
+import 'package:jimm_oscar/jimm_oscar.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('options encode to the wire names', () {
+    final json = const ConnectOptions(
+      tls: true,
+      initialStatus: Status.away,
+      requestTimeout: Duration(seconds: 5),
+    ).toJson();
+    expect(json, {'tls': true, 'initial_status': 'away', 'request_timeout_ms': 5000});
+  });
+
+  test('events expose typed fields', () {
+    final e = OscarEvent({
+      'type': 'message',
+      'sender': 100002,
+      'text': 'Привет',
+      'kind': 'text',
+      'sent_at': 60,
+      'offline': true,
+    });
+    expect(e.type, EventType.message);
+    expect(e.sender, 100002);
+    expect(e.sentAt, DateTime.utc(1970, 1, 1, 0, 1));
+    expect(e.offline, isTrue);
+  });
+
+  test('error kinds map from the wire', () {
+    expect(ErrorKind.fromWire('not_found'), ErrorKind.notFound);
+    expect(ErrorKind.fromWire('???'), ErrorKind.internal);
+    expect(OscarException(ErrorKind.timeout, 'x').isRetryable, isTrue);
+  });
+
+  final host = Platform.environment['OSCAR_TEST_HOST'] ?? '';
+  final port = int.tryParse(Platform.environment['OSCAR_TEST_PORT'] ?? '') ?? 0;
+
+  test('live', () async {
+    expect(await JimmOscar.version(), matches(RegExp(r'^\d+\.\d+\.\d+')));
+
+    final alice = await JimmClient.connect(host, port, 100001, 'pw100001');
+    final bob =
+        await JimmClient.connect(host, port, 100002, 'pw100002', const ConnectOptions(initialStatus: Status.away));
+    addTearDown(alice.close);
+    addTearDown(bob.close);
+    expect([alice.uin, bob.uin], [100001, 100002]);
+
+    Future<OscarEvent> waitFor(JimmClient c, bool Function(OscarEvent) match) =>
+        c.events().firstWhere(match).timeout(const Duration(seconds: 10));
+
+    final connected = await waitFor(bob, (e) => e.type == EventType.connected);
+    expect(connected.status, Status.away);
+
+    final roster = await alice.roster();
+    expect(roster.keys, containsAll(['groups', 'contacts', 'privacy_mode']));
+
+    final text = 'Привет из Dart 👋 ${DateTime.now().microsecondsSinceEpoch}';
+    await alice.sendMessage(100002, text);
+    final msg = await waitFor(bob, (e) => e.type == EventType.message && e.text == text);
+    expect([msg.sender, msg.kind, msg.offline], [100001, 'text', false]);
+
+    await bob.setTyping(100001, TypingState.typing);
+    final typing = await waitFor(alice, (e) => e.type == EventType.typing && e.uin == 100002);
+    expect(typing.typingState, TypingState.typing);
+
+    final hits = await alice.searchByUin(100002);
+    expect(hits.single['uin'], 100002);
+
+    await alice.updateNotes('Dart test notes');
+    expect((await alice.profile(100001))['notes'], 'Dart test notes');
+
+    Matcher kind(ErrorKind k) => throwsA(isA<OscarException>().having((e) => e.kind, 'kind', k));
+    await expectLater(alice.removeContact(999999), kind(ErrorKind.notFound));
+    await expectLater(alice.sendMessage(0, 'x'), kind(ErrorKind.invalidArgument));
+    await expectLater(alice.call('no_such_method'), kind(ErrorKind.invalidArgument));
+    await expectLater(JimmClient.connect(host, port, 100003, 'wrong-pw', const ConnectOptions(autoReconnect: false)),
+        kind(ErrorKind.loginRefused));
+
+    await bob.close();
+    await bob.close();
+    expect(() => bob.sendMessage(100001, 'x'), kind(ErrorKind.closed));
+  }, skip: host.isEmpty || port == 0 ? 'set OSCAR_TEST_HOST and OSCAR_TEST_PORT' : false);
+}

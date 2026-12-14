@@ -1,0 +1,325 @@
+package io.github.dmytrohorbachov.jimmoscar;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * A signed-on ICQ account.
+ *
+ * <pre>{@code
+ * try (JimmClient client = JimmClient.connect("127.0.0.1", 5190, 100001, "secret", null)) {
+ *     while (true) {
+ *         for (Event e : client.poll(Duration.ofSeconds(1))) {
+ *             if (Event.TYPE_MESSAGE.equals(e.type())) {
+ *                 client.sendMessage(e.sender(), "echo: " + e.text());
+ *             }
+ *         }
+ *     }
+ * }
+ * }</pre>
+ *
+ * <p>The connection lives in a background thread of the native library, so
+ * events queue while Java is busy. The client is thread-safe: one thread may
+ * poll while others send. After a network failure it reconnects by itself
+ * and reports {@code disconnected} and {@code reconnecting} events. Every
+ * method throws {@link OscarException} on failure.
+ */
+public final class JimmClient implements AutoCloseable {
+    private final long handle;
+    private final long uin;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    private JimmClient(long handle, long uin) {
+        this.handle = handle;
+        this.uin = uin;
+    }
+
+    /** Version of the native library. */
+    public static String nativeVersion() {
+        return NativeLib.api().jimm_version();
+    }
+
+    /**
+     * Signs on and blocks until the contact list is loaded.
+     *
+     * @param options optional settings, or null
+     */
+    @SuppressWarnings("unchecked")
+    public static JimmClient connect(String host, int port, long uin, String password, Options options) {
+        Map<String, Object> args = options != null ? options.toMap() : new LinkedHashMap<>();
+        args.put("host", host);
+        args.put("port", port);
+        args.put("uin", uin);
+        args.put("password", password);
+        Map<String, Object> ok = (Map<String, Object>) NativeLib.reply(
+                NativeLib.api().jimm_connect(encode(args)));
+        return new JimmClient(((Number) ok.get("handle")).longValue(), ((Number) ok.get("uin")).longValue());
+    }
+
+    /** Own UIN. */
+    public long uin() {
+        return uin;
+    }
+
+    /**
+     * Returns the events that arrived, waiting up to {@code timeout} for the
+     * first. An empty list means nothing happened; a zero timeout never
+     * waits. Throws {@link ErrorKind#CLOSED} once the client stopped for good.
+     */
+    @SuppressWarnings("unchecked")
+    public List<Event> poll(Duration timeout, int maxEvents) {
+        ensureOpen();
+        long ms = Math.max(0, Math.min(Integer.MAX_VALUE, timeout.toMillis()));
+        List<Object> raw = (List<Object>) NativeLib.reply(
+                NativeLib.api().jimm_poll(handle, (int) ms, Math.max(1, maxEvents)));
+        List<Event> out = new ArrayList<>(raw.size());
+        for (Object o : raw) {
+            out.add(new Event((Map<String, Object>) o));
+        }
+        return out;
+    }
+
+    /** {@link #poll(Duration, int)} with up to 100 events. */
+    public List<Event> poll(Duration timeout) {
+        return poll(timeout, 100);
+    }
+
+    /** Signs off. Safe to call more than once. */
+    @Override
+    public void close() {
+        if (closed.compareAndSet(false, true)) {
+            NativeLib.reply(NativeLib.api().jimm_close(handle));
+        }
+    }
+
+    /**
+     * Calls a native method by name, for methods this class does not wrap.
+     * Method names and result shapes: docs/en/PHP.md.
+     */
+    public Object call(String method, Map<String, ?> args) {
+        ensureOpen();
+        return NativeLib.reply(NativeLib.api().jimm_call(handle, method,
+                encode(args != null ? args : Collections.emptyMap())));
+    }
+
+    private void ensureOpen() {
+        if (closed.get()) {
+            throw new OscarException(ErrorKind.CLOSED, "client is closed");
+        }
+    }
+
+    private static String encode(Map<String, ?> args) {
+        try {
+            return Json.write(args);
+        } catch (IllegalArgumentException e) {
+            throw new OscarException(ErrorKind.INVALID_ARGUMENT, "cannot encode arguments: " + e.getMessage(), e);
+        }
+    }
+
+    private static Map<String, Object> args(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put((String) kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    // ---- presence and messages ----------------------------------------------
+
+    /** Changes the online status. */
+    public void setStatus(Status status) {
+        call("set_status", args("status", status));
+    }
+
+    /** Reports idle time; 0 clears it. */
+    public void setIdle(long seconds) {
+        call("set_idle", args("seconds", seconds));
+    }
+
+    /**
+     * Sends a text message: up to 8000 bytes as encoded on the wire. On a
+     * {@code TIMEOUT} the message may still have been delivered.
+     */
+    public void sendMessage(long to, String text) {
+        call("send_message", args("to", to, "text", text));
+    }
+
+    /** Sends a "typing…" notification. */
+    public void setTyping(long to, TypingState state) {
+        call("set_typing", args("to", to, "state", state));
+    }
+
+    // ---- contact list ------------------------------------------------------
+
+    /** The contact list: groups, contacts, visible, invisible, ignored, privacy_mode, own_avatar. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> roster() {
+        return (Map<String, Object>) call("roster", null);
+    }
+
+    /**
+     * Adds a contact. Returns {@code added}, or {@code authorization_requested}
+     * when the user requires authorization and a request was sent.
+     *
+     * @param alias may be null
+     */
+    public String addContact(long uin, int groupId, String alias, String authMessage) {
+        return (String) call("add_contact", args("uin", uin, "group_id", groupId, "alias", alias,
+                "auth_message", authMessage != null ? authMessage : ""));
+    }
+
+    /** Removes a contact. */
+    public void removeContact(long uin) {
+        call("remove_contact", args("uin", uin));
+    }
+
+    /** Sets an alias; null clears it. */
+    public void renameContact(long uin, String alias) {
+        call("rename_contact", args("uin", uin, "alias", alias));
+    }
+
+    /** Moves a contact to another group. */
+    public void moveContact(long uin, int groupId) {
+        call("move_contact", args("uin", uin, "group_id", groupId));
+    }
+
+    /** Creates a group and returns its id. */
+    public int addGroup(String name) {
+        return ((Number) call("add_group", args("name", name))).intValue();
+    }
+
+    /** Renames a group. */
+    public void renameGroup(int id, String name) {
+        call("rename_group", args("id", id, "name", name));
+    }
+
+    /** Deletes a group. It must be empty. */
+    public void removeGroup(int id) {
+        call("remove_group", args("id", id));
+    }
+
+    // ---- authorization -----------------------------------------------------
+
+    /** Asks a user for authorization. */
+    public void requestAuthorization(long uin, String message) {
+        call("request_authorization", args("uin", uin, "message", message != null ? message : ""));
+    }
+
+    /** Answers an {@code authorization_requested} event. */
+    public void respondAuthorization(long uin, boolean grant, String message) {
+        call("respond_authorization", args("uin", uin, "grant", grant, "message", message != null ? message : ""));
+    }
+
+    /** Lets {@code uin} add this account without asking first. */
+    public void preAuthorize(long uin) {
+        call("pre_authorize", args("uin", uin));
+    }
+
+    /** Removes this account from {@code uin}'s contact list. */
+    public void removeSelfFrom(long uin) {
+        call("remove_self_from", args("uin", uin));
+    }
+
+    // ---- privacy -----------------------------------------------------------
+
+    /** Puts a user on a privacy list. */
+    public void addToList(PrivacyList list, long uin) {
+        call("add_to_list", args("list", list, "uin", uin));
+    }
+
+    /** Takes a user off a privacy list. */
+    public void removeFromList(PrivacyList list, long uin) {
+        call("remove_from_list", args("list", list, "uin", uin));
+    }
+
+    /** Decides who sees this account online. */
+    public void setPrivacyMode(PrivacyMode mode) {
+        call("set_privacy_mode", args("mode", mode));
+    }
+
+    /** Whether others must ask before adding this account. */
+    public void setAuthRequired(boolean required, boolean webAware) {
+        call("set_auth_required", args("auth_required", required, "web_aware", webAware));
+    }
+
+    // ---- directory and profile ---------------------------------------------
+
+    /** Looks a user up by UIN. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> searchByUin(long uin) {
+        return (List<Map<String, Object>>) call("search_by_uin", args("uin", uin));
+    }
+
+    /** Finds users who published their e-mail. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> searchByEmail(String email) {
+        return (List<Map<String, Object>>) call("search_by_email", args("email", email));
+    }
+
+    /** Finds users by name; empty strings are ignored. */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> searchByName(String firstName, String lastName, String nickname) {
+        return (List<Map<String, Object>>) call("search_by_name", args("first_name", nz(firstName),
+                "last_name", nz(lastName), "nickname", nz(nickname)));
+    }
+
+    /** Every section of a user's profile: basic, more, work, notes. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> profile(long uin) {
+        return (Map<String, Object>) call("profile", args("uin", uin));
+    }
+
+    /**
+     * Replaces the basic section of own profile. Missing fields become
+     * empty: start from {@code profile(uin()).get("basic")}.
+     */
+    public void updateBasicInfo(Map<String, ?> basic) {
+        call("update_basic_info", basic);
+    }
+
+    /** Replaces the personal section (age, gender, birthday, homepage). */
+    public void updateMoreInfo(Map<String, ?> more) {
+        call("update_more_info", more);
+    }
+
+    /** Replaces the work section. */
+    public void updateWorkInfo(Map<String, ?> work) {
+        call("update_work_info", work);
+    }
+
+    /** Sets "about me". */
+    public void updateNotes(String notes) {
+        call("update_notes", args("notes", notes));
+    }
+
+    /** Changes the password: 6 to 8 bytes. */
+    public void changePassword(String password) {
+        call("change_password", args("password", password));
+    }
+
+    /** Uploads and sets the avatar (JPEG, GIF or PNG up to 64 KiB); returns its reference. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> setAvatar(byte[] image) {
+        return (Map<String, Object>) call("set_avatar", args("image", Base64.getEncoder().encodeToString(image)));
+    }
+
+    /** Downloads a contact's avatar; take {@code avatar} from the contact's presence. */
+    public byte[] fetchAvatar(long uin, Map<String, ?> avatar) {
+        String b64 = (String) call("fetch_avatar", args("uin", uin, "avatar", avatar));
+        try {
+            return Base64.getDecoder().decode(b64);
+        } catch (IllegalArgumentException e) {
+            throw new OscarException(ErrorKind.INTERNAL, "invalid image encoding from the native library", e);
+        }
+    }
+
+    private static String nz(String s) {
+        return s != null ? s : "";
+    }
+}
