@@ -695,7 +695,7 @@ mod tests {
         assert_eq!(change.operation_count(), 3);
         roster.apply(&change);
         assert_eq!(roster.contact(uin(1001)).unwrap().group_id, gid);
-        assert!(roster.group(1).unwrap().contacts.is_empty());
+        assert_eq!(roster.group(1).unwrap().contacts, Vec::<crate::Uin>::new());
         assert_eq!(
             roster.contact(uin(1001)).unwrap().alias.as_deref(),
             Some("Bob")

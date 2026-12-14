@@ -6,7 +6,7 @@
 //! ```sh
 //! scripts/test-server.sh start
 //! OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
-//!     cargo test -p oscar-client --test live -- --test-threads=1
+//!     cargo test -p oscar-client --test live
 //! scripts/test-server.sh stop
 //! ```
 
@@ -70,10 +70,15 @@ async fn wait_for<T>(
     }
 }
 
+/// The tests share accounts, and a second sign-on kicks the first session
+/// off, so they must not run at the same time. Each test holds this lock.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Returns the server address and the lock guard, or skips the test.
 macro_rules! skip_without_server {
     () => {
         match server() {
-            Some(s) => s,
+            Some(s) => (s, SERIAL.lock().await),
             None => {
                 eprintln!("OSCAR_TEST_HOST not set; skipping");
                 return;
@@ -84,7 +89,7 @@ macro_rules! skip_without_server {
 
 #[tokio::test]
 async fn wrong_password_is_refused() {
-    let server = skip_without_server!();
+    let (server, _serial) = skip_without_server!();
     let result = Client::connect(config(&server), Credentials::new(uin(100_001), "wrong!!")).await;
     assert!(
         matches!(
@@ -100,7 +105,7 @@ async fn wrong_password_is_refused() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn full_scenario() {
-    let server = skip_without_server!();
+    let (server, _serial) = skip_without_server!();
     let (alice_uin, bob_uin, carol_uin) = (uin(100_001), uin(100_002), uin(100_003));
 
     let (alice, mut alice_events) = login(&server, 100_001, "pw100001").await;
@@ -228,13 +233,9 @@ async fn full_scenario() {
         [carol_uin]
     );
     alice.unignore(carol_uin).await.unwrap();
-    assert!(
-        alice
-            .roster()
-            .await
-            .unwrap()
-            .list(ListKind::Ignore)
-            .is_empty()
+    assert_eq!(
+        alice.roster().await.unwrap().list(ListKind::Ignore),
+        Vec::<Uin>::new()
     );
     alice.add_to_list(ListKind::Visible, bob_uin).await.unwrap();
     alice
@@ -283,7 +284,7 @@ async fn full_scenario() {
         .search(SearchQuery::Uin(uin(999_999)))
         .await
         .expect("empty search");
-    assert!(none.is_empty());
+    assert_eq!(none, Vec::new());
 
     alice
         .set_auth_required(true, false)
@@ -303,7 +304,7 @@ async fn full_scenario() {
         .fetch_avatar(alice_uin, &avatar)
         .await
         .expect("fetch avatar");
-    assert!(!image.is_empty());
+    assert_ne!(image, Vec::<u8>::new());
 
     // -- offline messages ----------------------------------------------------
     bob.disconnect().await.unwrap();
@@ -338,7 +339,7 @@ async fn full_scenario() {
 
 #[tokio::test]
 async fn change_password() {
-    let server = skip_without_server!();
+    let (server, _serial) = skip_without_server!();
     let (carol, _events) = login(&server, 100_003, "pw100003").await;
     carol
         .change_password("newpw03")
@@ -360,7 +361,7 @@ async fn change_password() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn extra_cases() {
-    let server = skip_without_server!();
+    let (server, _serial) = skip_without_server!();
     let (bob_uin, carol_uin) = (uin(100_002), uin(100_003));
     let (carol, mut carol_events) = login(&server, 100_003, "pw100003").await;
     let (bob, mut bob_events) = login(&server, 100_002, "pw100002").await;
@@ -435,7 +436,7 @@ async fn extra_cases() {
         .search(SearchQuery::Email("nobody@example.com".into()))
         .await
         .expect("empty search");
-    assert!(nobody.is_empty());
+    assert_eq!(nobody, Vec::new());
 
     // -- authorization -------------------------------------------------------
     bob.pre_authorize(carol_uin).await.expect("pre-authorize");
@@ -511,13 +512,9 @@ async fn extra_cases() {
         .remove_from_list(ListKind::Invisible, bob_uin)
         .await
         .expect("leave invisible list");
-    assert!(
-        carol
-            .roster()
-            .await
-            .unwrap()
-            .list(ListKind::Invisible)
-            .is_empty()
+    assert_eq!(
+        carol.roster().await.unwrap().list(ListKind::Invisible),
+        Vec::<Uin>::new()
     );
 
     // -- errors --------------------------------------------------------------

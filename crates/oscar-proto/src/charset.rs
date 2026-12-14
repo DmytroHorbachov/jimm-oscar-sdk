@@ -51,8 +51,10 @@ impl LegacyCharset {
 pub fn decode_message(charset: u16, bytes: &[u8], legacy: LegacyCharset) -> String {
     if charset == ENCODING_UNICODE {
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
             .collect();
         let text = String::from_utf16_lossy(&units);
         return text.trim_end_matches('\0').to_owned();

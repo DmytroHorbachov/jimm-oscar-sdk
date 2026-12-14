@@ -1,0 +1,9 @@
+# Composer downloads GitHub zip archives; keep only the PHP package in them.
+/crates     export-ignore
+/scripts    export-ignore
+/Cargo.toml export-ignore
+/Cargo.lock export-ignore
+/php/tests  export-ignore
+
+# Prebuilt native libraries for the PHP package.
+/php/lib/** binary

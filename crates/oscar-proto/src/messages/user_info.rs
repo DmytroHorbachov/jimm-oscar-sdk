@@ -70,11 +70,7 @@ impl UserInfo {
     pub fn capabilities(&self) -> Vec<[u8; 16]> {
         self.tlvs
             .get(ui::OSCAR_CAPS)
-            .map(|b| {
-                b.chunks_exact(16)
-                    .map(|c| c.try_into().unwrap_or([0; 16]))
-                    .collect()
-            })
+            .map(|b| b.as_chunks::<16>().0.to_vec())
             .unwrap_or_default()
     }
 }

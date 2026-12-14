@@ -1,0 +1,36 @@
+[package]
+name = "oscar-c"
+description = "C ABI with JSON messages for oscar-client; the native part of the PHP package"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "jimm_oscar_c"
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = []
+tls = ["oscar-client/tls"]
+
+[dependencies]
+oscar-client.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+
+# Same as the workspace, except `unsafe_code`: the C functions in `ffi.rs`
+# need it, so it is denied by default and allowed in that one module.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"

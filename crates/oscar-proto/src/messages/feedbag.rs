@@ -62,8 +62,10 @@ impl Item {
         self.attrs
             .get(fb::ATTR_ORDER)
             .map(|b| {
-                b.chunks_exact(2)
-                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                b.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&c| u16::from_be_bytes(c))
                     .collect()
             })
             .unwrap_or_default()

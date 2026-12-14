@@ -1,0 +1,359 @@
+# PHP: боты и скрипты
+
+Пакет `jimm/oscar` даёт PHP тот же ICQ-клиент, что и остальным платформам.
+Протокол работает в Rust-библиотеке, а PHP вызывает её через встроенное
+расширение FFI. Компилировать ничего не нужно: в пакете уже лежат готовые
+библиотеки.
+
+```php
+require 'vendor/autoload.php';
+
+use Jimm\Oscar\Client;
+
+$client = Client::connect('icq.jimm.online', 5193, 100001, 'secret', ['tls' => true]);
+
+foreach ($client->events() as $event) {
+    if ($event['type'] === 'message') {
+        $client->sendMessage($event['sender'], 'echo: ' . $event['text']);
+    }
+}
+```
+
+## Требования
+
+| Что | Как проверить |
+|---|---|
+| PHP 8.1 или новее | `php -v` |
+| Расширение FFI | `php -m \| grep FFI` |
+| Linux x86_64 или ARM64 (glibc 2.31+, это Ubuntu 20.04+ и Debian 11+), либо macOS на Apple Silicon | `uname -m`, `ldd --version` |
+
+FFI входит в PHP с версии 7.4. Если его нет, на Ubuntu он ставится пакетом
+`php8.x-ffi`.
+
+По умолчанию FFI разрешён только в консольных скриптах (`php bot.php`), а
+боты как раз так и запускаются. Для веб-запросов через php-fpm пакет не
+подходит: PHP-запрос живёт секунды, а ICQ-соединение должно жить постоянно.
+Для веб-чата нужен постоянно работающий процесс-посредник (см. «Веб-чат»).
+
+Одна и та же библиотека работает на любой версии PHP, начиная с 8.1:
+пересобирать её под 8.3, 8.4 и т. д. не нужно.
+
+## Установка
+
+Пакет лежит в git-репозитории SDK. В `composer.json` проекта:
+
+```json
+{
+    "repositories": [
+        {"type": "vcs", "url": "https://github.com/DmytroHorbachov/jimm-oscar-sdk"}
+    ],
+    "require": {
+        "jimm/oscar": "dev-main"
+    }
+}
+```
+
+```sh
+composer install
+```
+
+Composer скачивает только PHP-часть и готовые библиотеки: Rust-код исключён
+через `.gitattributes`.
+
+Если нужна своя сборка библиотеки, укажите путь к ней в переменной окружения
+`JIMM_OSCAR_LIB`:
+
+```sh
+JIMM_OSCAR_LIB=/opt/jimm/libjimm_oscar_c.so php bot.php
+```
+
+## Как это работает
+
+```
+PHP-скрипт ──FFI──▶ libjimm_oscar_c.so ──▶ фоновый поток Rust ──TCP/TLS──▶ сервер
+     ▲                                            │
+     └──────── poll(): события из очереди ◀───────┘
+```
+
+* Соединение живёт в фоновом потоке библиотеки. Пока PHP занят (ходит в базу,
+  в API, спит), библиотека отвечает серверу, держит соединение и складывает
+  входящие события в очередь.
+* `poll()` забирает накопившиеся события. Если их нет, ждёт до `$timeoutMs`.
+* Вызовы вроде `sendMessage()` блокируют скрипт до ответа сервера (обычно
+  миллисекунды, максимум `request_timeout_ms`).
+* Если сеть пропала, библиотека сама переподключается и сообщает об этом
+  событиями `disconnected` и `reconnecting`. Скрипт перезапускать не нужно.
+
+Если долго не вызывать `poll()`, события копятся в памяти. В боте вызывайте
+`poll()` или `events()` постоянно.
+
+## Подключение
+
+```php
+$client = Client::connect($host, $port, $uin, $password, [
+    'tls' => true,                       // для порта 5193
+    'initial_status' => Status::Online,  // или 'away', 'invisible', ...
+    'client_name' => 'my bot',           // видно в логах сервера
+    'auto_reconnect' => true,            // по умолчанию true
+    'request_timeout_ms' => 20000,       // по умолчанию 20 с
+    'fetch_offline_messages' => true,    // забрать сообщения, пришедшие без нас
+    'legacy_charset' => 'windows1251',   // кодировка старых клиентов: windows1251 | latin1
+]);
+```
+
+| Порт icq.jimm.online | Опция |
+|---|---|
+| 5190 | без TLS |
+| 5193 | `'tls' => true` |
+
+`connect()` возвращается, когда вход завершён, контакт-лист загружен и сервер
+уже считает аккаунт онлайн: сообщения с этого момента приходят сразу, а не в
+офлайн.
+
+Если сервер не отвечает (например, подключение без TLS к порту 5193), через
+40 секунд будет `TimeoutException`.
+
+`$client->close()` выходит из сети. Его же вызывает деструктор объекта.
+
+## События
+
+`poll(int $timeoutMs = 1000, int $maxEvents = 100): array` возвращает список
+событий. Пустой список значит, что ничего не произошло. `poll(0)` не ждёт
+вообще.
+
+`events(int $timeoutMs = 1000): Generator` — бесконечный цикл поверх
+`poll()`, который заканчивается после `close()`.
+
+Каждое событие — массив с ключом `type`:
+
+| `type` | Поля | Когда |
+|---|---|---|
+| `connected` | `uin`, `status` | вход выполнен (и после каждого переподключения) |
+| `roster_loaded` | `roster` | контакт-лист после входа |
+| `roster_changed` | `roster` | контакт-лист изменился |
+| `presence_changed` | `uin`, `presence` | контакт сменил статус |
+| `message` | `sender`, `text`, `kind`, `sent_at`, `offline` | пришло сообщение |
+| `message_acked` | `to` | сервер принял наше сообщение |
+| `typing` | `uin`, `state` | контакт печатает: `typing`, `paused`, `stopped` |
+| `authorization_requested` | `uin`, `reason` | у нас просят авторизацию |
+| `authorization_replied` | `uin`, `granted`, `reason` | ответ на наш запрос |
+| `added_by` | `uin` | нас добавили в контакт-лист |
+| `warned` | `level` | нам выдали предупреждение |
+| `rate_limited` | — | сервер притормаживает нас: шлём слишком часто |
+| `disconnected` | `reason`, `message` | соединение пропало |
+| `reconnecting` | `attempt`, `delay_ms` | через `delay_ms` будет попытка входа |
+
+Поля `message`:
+
+* `kind`: `text` — обычный текст; `auto_reply` — автоответ, на него
+  не отвечают; `url` — ссылка, описание и адрес разделены символом U+00FE.
+* `sent_at`: Unix-время отправки или `null`, если сообщение только что
+  пришло. Для офлайн-сообщений точность до минуты.
+* `offline`: `true`, если сообщение пришло, пока мы были не в сети.
+
+Значения `disconnected.reason`:
+
+| `reason` | Что значит | Что делать |
+|---|---|---|
+| `network`, `server_closed` | сеть или сервер оборвали соединение | ничего: дальше будет `reconnecting` |
+| `signed_on_elsewhere` | под этим UIN вошли в другом месте | переподключения не будет |
+| `login_refused` | при переподключении пароль не подошёл | переподключения не будет |
+| `gave_up` | переподключение исчерпало попытки | создать клиент заново |
+| `requested` | мы сами вызвали `close()` | — |
+
+После `signed_on_elsewhere`, `login_refused` и `gave_up` следующий `poll()`
+бросит `ClosedException`, а `events()` просто закончится.
+
+Формат `presence`:
+
+```php
+[
+    'online' => true,
+    'status' => 'away',          // null, если не в сети
+    'idle_seconds' => 120,       // null, если не простаивает
+    'online_since' => 1797269880,
+    'avatar' => ['kind' => 1, 'flags' => 0, 'hash' => '0a1b…'], // или null
+]
+```
+
+Формат `roster` (его же возвращает `$client->roster()`):
+
+```php
+[
+    'groups' => [['id' => 1, 'name' => 'Друзья', 'contacts' => [100002, 100003]]],
+    'contacts' => [[
+        'uin' => 100002,
+        'alias' => 'Боб',               // null, если не задан
+        'display_name' => 'Боб',        // алиас или UIN
+        'group_id' => 1,
+        'awaiting_authorization' => false,
+        'presence' => [/* как выше */],
+    ]],
+    'visible' => [], 'invisible' => [], 'ignored' => [],
+    'privacy_mode' => 'allow_all',
+    'own_avatar' => null,
+]
+```
+
+## Методы
+
+UIN везде — целое число.
+
+| Метод | Что делает |
+|---|---|
+| `uin(): int` | свой UIN |
+| `setStatus(Status $s)` | сменить статус |
+| `setIdle(int $seconds)` | сообщить о простое; `0` убирает |
+| `sendMessage(int $to, string $text)` | отправить сообщение (до ~500 байт UTF-8) |
+| `setTyping(int $to, TypingState $s)` | «печатает…» |
+| `roster(): array` | контакт-лист со статусами |
+| `addContact(int $uin, int $groupId, ?string $alias = null, string $authMessage = ''): string` | добавить контакт; вернёт `added` или `authorization_requested` |
+| `removeContact(int $uin)` | удалить контакт |
+| `renameContact(int $uin, ?string $alias)` | задать или убрать алиас |
+| `moveContact(int $uin, int $groupId)` | перенести в другую группу |
+| `addGroup(string $name): int` | создать группу, вернёт id |
+| `renameGroup(int $id, string $name)` | переименовать группу |
+| `removeGroup(int $id)` | удалить пустую группу |
+| `requestAuthorization(int $uin, string $message = '')` | попросить авторизацию |
+| `respondAuthorization(int $uin, bool $grant, string $message = '')` | ответить на запрос |
+| `preAuthorize(int $uin)` | разрешить добавить себя без запроса |
+| `removeSelfFrom(int $uin)` | удалить себя из чужого контакт-листа |
+| `addToList(PrivacyList $l, int $uin)` / `removeFromList(...)` | видимый, невидимый, игнор-список |
+| `setPrivacyMode(PrivacyMode $m)` | кто видит нас в сети |
+| `setAuthRequired(bool $required, bool $webAware = false)` | нужна ли авторизация, чтобы нас добавить |
+| `searchByUin(int $uin): array` | поиск по UIN |
+| `searchByEmail(string $email): array` | поиск по e-mail; находит только тех, кто открыл e-mail в анкете |
+| `searchByName(string $first = '', string $last = '', string $nick = ''): array` | поиск по имени |
+| `profile(int $uin): array` | анкета: `basic`, `more`, `work`, `notes` |
+| `updateBasicInfo(array $basic)` | заменить основной раздел своей анкеты |
+| `updateMoreInfo(array $more)` | возраст, пол, день рождения, сайт |
+| `updateWorkInfo(array $work)` | работа |
+| `updateNotes(string $notes)` | «о себе» |
+| `changePassword(string $new)` | сменить пароль (6–8 символов) |
+| `setAvatar(string $imageBytes): array` | загрузить аватар (JPEG/GIF/PNG до 64 КБ) |
+| `fetchAvatar(int $uin, array $avatar): string` | скачать чужой аватар, `$avatar` берётся из `presence` |
+| `close()` | выйти из сети |
+| `call(string $method, array $args): mixed` | вызвать метод библиотеки по имени (низкий уровень) |
+
+Методы `update*Info` заменяют раздел анкеты целиком: поля, которых нет в
+массиве, станут пустыми. Возьмите раздел из `profile()`, поменяйте нужное и
+отправьте обратно:
+
+```php
+$basic = $client->profile($client->uin())['basic'];
+$basic['nickname'] = 'Бот погоды';
+$client->updateBasicInfo($basic);
+```
+
+Результат поиска — список массивов с полями `uin`, `nickname`, `first_name`,
+`last_name`, `email`, `auth_required`, `online`, `gender` (0 — не указан,
+1 — женский, 2 — мужской), `age`.
+
+## Ошибки
+
+Все ошибки — наследники `Jimm\Oscar\Exception\OscarException`. В свойстве
+`$e->kind` хранится тип ошибки строкой.
+
+| Класс | `kind` | Когда | Повторять? |
+|---|---|---|---|
+| `NetworkException` | `network` | сервер недоступен, сеть оборвалась | да, позже |
+| `TimeoutException` | `timeout` | сервер не ответил вовремя | да |
+| `NotConnectedException` | `not_connected` | идёт переподключение | да, через пару секунд |
+| `LoginRefusedException` | `login_refused` | неверный UIN или пароль | нет |
+| `RejectedException` | `rejected` | сервер отказал в запросе | нет |
+| `NotFoundException` | `not_found` | нет такого контакта, группы, пользователя | нет |
+| `AlreadyExistsException` | `already_exists` | контакт или группа уже есть | нет |
+| `InvalidArgumentException` | `invalid_argument` | UIN 0, текст не в UTF-8, неизвестный метод | нет, это ошибка в коде |
+| `ClosedException` | `closed` | клиент закрыт | создать новый |
+
+Совет для ботов: ловите `OscarException` вокруг обработки каждого события,
+чтобы одна неудачная отправка не роняла весь цикл (см. пример ниже).
+
+## Пример: эхо-бот
+
+Полная версия: [`php/examples/echo_bot.php`](../php/examples/echo_bot.php).
+
+```php
+foreach ($client->events() as $event) {
+    try {
+        match ($event['type']) {
+            'message' => $client->sendMessage($event['sender'], 'echo: ' . $event['text']),
+            'authorization_requested' => $client->respondAuthorization($event['uin'], true),
+            default => null,
+        };
+    } catch (OscarException $e) {
+        fwrite(STDERR, "{$e->kind}: {$e->getMessage()}\n");
+    }
+}
+```
+
+## Запуск бота на сервере
+
+Бот — обычный долгоживущий процесс, его удобно держать под systemd:
+
+```ini
+# /etc/systemd/system/icq-bot.service
+[Unit]
+Description=ICQ bot
+After=network-online.target
+
+[Service]
+User=bot
+WorkingDirectory=/home/bot/app
+Environment=ICQ_UIN=100001
+EnvironmentFile=/home/bot/app/.env
+ExecStart=/usr/bin/php bot.php
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Пароль держите в `.env` или переменных окружения, а не в коде.
+
+Не вызывайте `pcntl_fork()` после `Client::connect()`: фоновый поток
+библиотеки в дочерний процесс не переходит. Если нужен форк, делайте его до
+подключения.
+
+## Веб-чат
+
+PHP-страница под php-fpm живёт доли секунды, поэтому держать ICQ-соединение
+сама не может. Рабочая схема: постоянно запущенный PHP-процесс (как бот выше)
+держит соединения, а сайт общается с ним через Redis, очередь или
+WebSocket-сервер.
+
+## Пересборка библиотек
+
+Готовые библиотеки лежат в `php/lib/<os>-<arch>/`. Собрать заново:
+
+```sh
+scripts/build-php.sh host           # под текущую машину
+scripts/build-php.sh linux-x86_64   # Linux x86_64, в Docker
+scripts/build-php.sh linux-aarch64  # Linux ARM64, в Docker
+scripts/build-php.sh all
+```
+
+Сборка под Linux идёт в Debian bullseye (glibc 2.31), поэтому библиотека
+работает на всех системах с glibc 2.31 и новее.
+
+## Тесты
+
+```sh
+# полный тест на локальном тестовом сервере (аккаунты 100001 и 100002)
+scripts/test-server.sh start
+OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 php php/tests/live_test.php
+
+# проверка только на чтение на настоящем сервере; данные входа берутся из окружения
+JIMM_HOST=icq.jimm.online JIMM_PORT=5193 JIMM_TLS=1 \
+JIMM_UIN=... JIMM_PASSWORD=... php php/tests/smoke_test.php
+```
+
+Не записывайте UIN и пароль в файлы репозитория. Передавайте их через
+переменные окружения или `.env`: этот файл уже в `.gitignore`.
+
+## Другие языки
+
+Под пакетом лежит обычная C-библиотека с JSON на входе и выходе
+(`crates/oscar-c/include/jimm_oscar.h`). Через неё SDK можно подключить
+к любому языку с FFI: Node.js, Ruby, Go, Lua.

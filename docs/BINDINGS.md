@@ -125,6 +125,11 @@ async def main():
 asyncio.run(main())
 ```
 
+## PHP
+
+Готовый Composer-пакет, библиотеки собираются `scripts/build-php.sh`.
+Всё описано в [PHP.md](PHP.md).
+
 ## Flutter, Windows, Symbian
 
 - **Flutter**: подключать `oscar-client` через
@@ -132,7 +137,8 @@ asyncio.run(main())
   крейт для этого в планах.
 - **Windows (C#, Delphi, C++)**: собрать `cargo build -p oscar-ffi --release
   --target x86_64-pc-windows-msvc`. Для C# подходят сторонние генераторы
-  UniFFI (uniffi-bindgen-cs). Простой C ABI в планах.
+  UniFFI (uniffi-bindgen-cs) или C ABI из `crates/oscar-c`
+  (JSON на входе и выходе, см. [PHP.md](PHP.md)).
 - **Symbian, W10M**: Rust их не поддерживает, для этих клиентов SDK не подойдёт.
 
 ## Что проверено

@@ -1,0 +1,382 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Jimm\Oscar;
+
+use Jimm\Oscar\Exception\ClosedException;
+
+/**
+ * A signed-on ICQ account.
+ *
+ * ```php
+ * $client = Client::connect('jimm.online', 5190, 100001, 'secret');
+ * while (true) {
+ *     foreach ($client->poll(1000) as $event) {
+ *         if ($event['type'] === 'message') {
+ *             $client->sendMessage($event['sender'], 'echo: ' . $event['text']);
+ *         }
+ *     }
+ * }
+ * ```
+ *
+ * The connection lives in a background thread of the native library, so it
+ * keeps answering the server while PHP is busy. Events wait in a queue until
+ * poll() picks them up. After a network failure the client reconnects by
+ * itself and reports `disconnected` and `reconnecting` events.
+ *
+ * Every method throws an Exception\OscarException subclass on failure.
+ * The event and data shapes are listed in docs/PHP.md.
+ */
+final class Client
+{
+    private bool $closed = false;
+
+    private function __construct(
+        private readonly int $handle,
+        private readonly int $uin,
+    ) {
+    }
+
+    /**
+     * Signs on. Blocks until the contact list is loaded.
+     *
+     * @param array{
+     *     tls?: bool,
+     *     initial_status?: Status|string,
+     *     client_name?: string,
+     *     legacy_charset?: 'windows1251'|'latin1',
+     *     auto_reconnect?: bool,
+     *     request_timeout_ms?: int,
+     *     fetch_offline_messages?: bool,
+     * } $options
+     */
+    public static function connect(
+        string $host,
+        int $port,
+        int|string $uin,
+        string $password,
+        array $options = [],
+    ): self {
+        if (($options['initial_status'] ?? null) instanceof Status) {
+            $options['initial_status'] = $options['initial_status']->value;
+        }
+        $reply = Native::connect([
+            'host' => $host,
+            'port' => $port,
+            'uin' => (int) $uin,
+            'password' => $password,
+        ] + $options);
+
+        return new self($reply['handle'], $reply['uin']);
+    }
+
+    /** Signs off when the object goes away. */
+    public function __destruct()
+    {
+        try {
+            $this->close();
+        } catch (\Throwable) {
+            // Nothing useful to do while the object is being destroyed.
+        }
+    }
+
+    /** Own UIN. */
+    public function uin(): int
+    {
+        return $this->uin;
+    }
+
+    // ---- events ----------------------------------------------------------
+
+    /**
+     * Returns the events that arrived, waiting up to $timeoutMs for the first.
+     *
+     * An empty array means nothing happened. With $timeoutMs = 0 it never
+     * waits. Each event is an array with a 'type' key, e.g.
+     * ['type' => 'message', 'sender' => 100002, 'text' => 'Привет', ...].
+     *
+     * @return list<array<string, mixed>>
+     * @throws ClosedException when the client stopped for good
+     */
+    public function poll(int $timeoutMs = 1000, int $maxEvents = 100): array
+    {
+        return Native::poll($this->handle, max(0, $timeoutMs), max(1, $maxEvents));
+    }
+
+    /**
+     * Yields events forever, until the client is closed.
+     *
+     * ```php
+     * foreach ($client->events() as $event) { ... }
+     * ```
+     *
+     * @return \Generator<int, array<string, mixed>>
+     */
+    public function events(int $timeoutMs = 1000): \Generator
+    {
+        while (!$this->closed) {
+            try {
+                $batch = $this->poll($timeoutMs);
+            } catch (ClosedException) {
+                return;
+            }
+            yield from $batch;
+        }
+    }
+
+    /** Signs off. Safe to call more than once. */
+    public function close(): void
+    {
+        if ($this->closed) {
+            return;
+        }
+        $this->closed = true;
+        Native::close($this->handle);
+    }
+
+    // ---- presence and messages ------------------------------------------
+
+    public function setStatus(Status $status): void
+    {
+        $this->call('set_status', ['status' => $status->value]);
+    }
+
+    /** Reports idle time; 0 clears it. */
+    public function setIdle(int $seconds): void
+    {
+        $this->call('set_idle', ['seconds' => $seconds]);
+    }
+
+    /** Sends a text message, up to about 500 bytes of UTF-8. */
+    public function sendMessage(int $to, string $text): void
+    {
+        $this->call('send_message', ['to' => $to, 'text' => $text]);
+    }
+
+    public function setTyping(int $to, TypingState $state): void
+    {
+        $this->call('set_typing', ['to' => $to, 'state' => $state->value]);
+    }
+
+    // ---- contact list ----------------------------------------------------
+
+    /**
+     * The contact list with presence.
+     *
+     * @return array{groups: list<array>, contacts: list<array>, visible: list<int>,
+     *     invisible: list<int>, ignored: list<int>, privacy_mode: string, own_avatar: ?array}
+     */
+    public function roster(): array
+    {
+        return $this->call('roster');
+    }
+
+    /**
+     * Adds a contact. If the user requires authorization, a request with
+     * $authMessage is sent and the contact waits for the answer.
+     *
+     * @return 'added'|'authorization_requested'
+     */
+    public function addContact(int $uin, int $groupId, ?string $alias = null, string $authMessage = ''): string
+    {
+        return $this->call('add_contact', [
+            'uin' => $uin,
+            'group_id' => $groupId,
+            'alias' => $alias,
+            'auth_message' => $authMessage,
+        ]);
+    }
+
+    public function removeContact(int $uin): void
+    {
+        $this->call('remove_contact', ['uin' => $uin]);
+    }
+
+    /** Sets an alias; null clears it. */
+    public function renameContact(int $uin, ?string $alias): void
+    {
+        $this->call('rename_contact', ['uin' => $uin, 'alias' => $alias]);
+    }
+
+    public function moveContact(int $uin, int $groupId): void
+    {
+        $this->call('move_contact', ['uin' => $uin, 'group_id' => $groupId]);
+    }
+
+    /** Creates a group and returns its id. */
+    public function addGroup(string $name): int
+    {
+        return $this->call('add_group', ['name' => $name]);
+    }
+
+    public function renameGroup(int $id, string $name): void
+    {
+        $this->call('rename_group', ['id' => $id, 'name' => $name]);
+    }
+
+    /** Deletes a group. It must be empty. */
+    public function removeGroup(int $id): void
+    {
+        $this->call('remove_group', ['id' => $id]);
+    }
+
+    // ---- authorization ---------------------------------------------------
+
+    public function requestAuthorization(int $uin, string $message = ''): void
+    {
+        $this->call('request_authorization', ['uin' => $uin, 'message' => $message]);
+    }
+
+    /** Answers an `authorization_requested` event. */
+    public function respondAuthorization(int $uin, bool $grant, string $message = ''): void
+    {
+        $this->call('respond_authorization', ['uin' => $uin, 'grant' => $grant, 'message' => $message]);
+    }
+
+    /** Lets $uin add this account without asking first. */
+    public function preAuthorize(int $uin): void
+    {
+        $this->call('pre_authorize', ['uin' => $uin]);
+    }
+
+    /** Removes this account from $uin's contact list. */
+    public function removeSelfFrom(int $uin): void
+    {
+        $this->call('remove_self_from', ['uin' => $uin]);
+    }
+
+    // ---- privacy ---------------------------------------------------------
+
+    public function addToList(PrivacyList $list, int $uin): void
+    {
+        $this->call('add_to_list', ['list' => $list->value, 'uin' => $uin]);
+    }
+
+    public function removeFromList(PrivacyList $list, int $uin): void
+    {
+        $this->call('remove_from_list', ['list' => $list->value, 'uin' => $uin]);
+    }
+
+    public function setPrivacyMode(PrivacyMode $mode): void
+    {
+        $this->call('set_privacy_mode', ['mode' => $mode->value]);
+    }
+
+    /** Whether others must ask before adding this account. */
+    public function setAuthRequired(bool $authRequired, bool $webAware = false): void
+    {
+        $this->call('set_auth_required', ['auth_required' => $authRequired, 'web_aware' => $webAware]);
+    }
+
+    // ---- directory and profile ------------------------------------------
+
+    /** @return list<array> */
+    public function searchByUin(int $uin): array
+    {
+        return $this->call('search_by_uin', ['uin' => $uin]);
+    }
+
+    /**
+     * Finds users by e-mail. Only users who chose to publish their e-mail
+     * are found.
+     *
+     * @return list<array>
+     */
+    public function searchByEmail(string $email): array
+    {
+        return $this->call('search_by_email', ['email' => $email]);
+    }
+
+    /**
+     * Finds users by name. Empty strings are ignored; set at least one.
+     *
+     * @return list<array>
+     */
+    public function searchByName(string $firstName = '', string $lastName = '', string $nickname = ''): array
+    {
+        return $this->call('search_by_name', [
+            'first_name' => $firstName,
+            'last_name' => $lastName,
+            'nickname' => $nickname,
+        ]);
+    }
+
+    /**
+     * Every section of a user's profile.
+     *
+     * @return array{basic: array, more: array, work: array, notes: string}
+     */
+    public function profile(int $uin): array
+    {
+        return $this->call('profile', ['uin' => $uin]);
+    }
+
+    /**
+     * Replaces the basic section of own profile. Missing fields become empty,
+     * so pass the whole section: take it from profile() and change what you need.
+     */
+    public function updateBasicInfo(array $basic): void
+    {
+        $this->call('update_basic_info', $basic);
+    }
+
+    /** Replaces the personal section (age, gender, birthday, homepage). */
+    public function updateMoreInfo(array $more): void
+    {
+        $this->call('update_more_info', $more);
+    }
+
+    /** Replaces the work section. */
+    public function updateWorkInfo(array $work): void
+    {
+        $this->call('update_work_info', $work);
+    }
+
+    /** Sets "about me". */
+    public function updateNotes(string $notes): void
+    {
+        $this->call('update_notes', ['notes' => $notes]);
+    }
+
+    /** ICQ passwords are 6 to 8 characters. */
+    public function changePassword(string $newPassword): void
+    {
+        $this->call('change_password', ['password' => $newPassword]);
+    }
+
+    /**
+     * Uploads and sets the avatar: JPEG, GIF or PNG bytes, up to 64 KiB.
+     *
+     * @return array{kind: int, flags: int, hash: string}
+     */
+    public function setAvatar(string $image): array
+    {
+        return $this->call('set_avatar', ['image' => base64_encode($image)]);
+    }
+
+    /**
+     * Downloads a contact's avatar; returns the image bytes.
+     *
+     * @param array{kind: int, flags: int, hash: string} $avatar from the contact's presence
+     */
+    public function fetchAvatar(int $uin, array $avatar): string
+    {
+        return base64_decode($this->call('fetch_avatar', ['uin' => $uin, 'avatar' => $avatar]), true);
+    }
+
+    // ---- low level -------------------------------------------------------
+
+    /**
+     * Calls a native method by name. Use it for methods this class does not
+     * wrap yet; see docs/PHP.md.
+     */
+    public function call(string $method, array $args = []): mixed
+    {
+        if ($this->closed) {
+            throw new ClosedException('closed', 'client is closed');
+        }
+
+        return Native::call($this->handle, $method, $args);
+    }
+}

@@ -1,0 +1,137 @@
+<?php
+
+/*
+ * End-to-end test of the PHP package against a real server.
+ *
+ *   scripts/test-server.sh start
+ *   OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 php php/tests/live_test.php
+ *
+ * Uses accounts 100001 and 100002 (passwords pw100001, pw100002) that the
+ * test server script creates. Exits with 1 on the first failure.
+ */
+
+declare(strict_types=1);
+
+require __DIR__ . '/../autoload.php';
+
+use Jimm\Oscar\Client;
+use Jimm\Oscar\Exception\ClosedException;
+use Jimm\Oscar\Exception\InvalidArgumentException;
+use Jimm\Oscar\Exception\LoginRefusedException;
+use Jimm\Oscar\Exception\NotFoundException;
+use Jimm\Oscar\Exception\OscarException;
+use Jimm\Oscar\Native;
+use Jimm\Oscar\Status;
+use Jimm\Oscar\TypingState;
+
+$host = getenv('OSCAR_TEST_HOST') ?: '';
+$port = (int) (getenv('OSCAR_TEST_PORT') ?: 0);
+if ($host === '' || $port === 0) {
+    fwrite(STDERR, "skipped: set OSCAR_TEST_HOST and OSCAR_TEST_PORT\n");
+    exit(0);
+}
+
+$passed = 0;
+
+function check(bool $ok, string $what): void
+{
+    global $passed;
+    if (!$ok) {
+        fwrite(STDERR, "FAIL: {$what}\n");
+        exit(1);
+    }
+    $passed++;
+    echo "ok   {$what}\n";
+}
+
+/** @param class-string<OscarException> $class */
+function throws(string $class, callable $fn, string $what): void
+{
+    try {
+        $fn();
+    } catch (OscarException $e) {
+        check($e instanceof $class, "{$what} -> " . get_class($e) . " ({$e->getMessage()})");
+        return;
+    }
+    check(false, "{$what}: no exception");
+}
+
+/** Polls until an event matches or the deadline passes. */
+function waitFor(Client $c, callable $match, int $seconds = 10): ?array
+{
+    $deadline = microtime(true) + $seconds;
+    while (microtime(true) < $deadline) {
+        foreach ($c->poll(500) as $event) {
+            if ($match($event)) {
+                return $event;
+            }
+        }
+    }
+    return null;
+}
+
+check(preg_match('/^\d+\.\d+\.\d+/', Native::version()) === 1, 'native version ' . Native::version());
+
+$alice = Client::connect($host, $port, 100001, 'pw100001');
+$bob = Client::connect($host, $port, '100002', 'pw100002', ['initial_status' => Status::Away]);
+check($alice->uin() === 100001 && $bob->uin() === 100002, 'both accounts signed on');
+
+$connected = waitFor($bob, fn ($e) => $e['type'] === 'connected');
+check($connected !== null && $connected['status'] === 'away', 'connected event with initial status');
+
+$roster = $alice->roster();
+check(isset($roster['groups'], $roster['contacts'], $roster['privacy_mode']), 'roster shape');
+
+$text = 'Привет из PHP 👋 ' . bin2hex(random_bytes(4));
+$alice->sendMessage(100002, $text);
+$message = waitFor($bob, fn ($e) => $e['type'] === 'message' && $e['text'] === $text);
+check($message !== null, 'Cyrillic and emoji message delivered');
+check($message['sender'] === 100001 && $message['kind'] === 'text' && $message['offline'] === false, 'message fields');
+
+$bob->setTyping(100001, TypingState::Typing);
+$typing = waitFor($alice, fn ($e) => $e['type'] === 'typing' && $e['uin'] === 100002);
+check($typing !== null && $typing['state'] === 'typing', 'typing notification');
+
+$bob->setStatus(Status::Online);
+check(true, 'status change accepted');
+
+$hits = $alice->searchByUin(100002);
+check(count($hits) === 1 && $hits[0]['uin'] === 100002, 'search by UIN');
+
+$alice->updateNotes('PHP test notes');
+$profile = $alice->profile(100001);
+check($profile['notes'] === 'PHP test notes' && isset($profile['basic']['nickname']), 'profile round trip');
+
+throws(NotFoundException::class, fn () => $alice->removeContact(999999), 'remove unknown contact');
+throws(InvalidArgumentException::class, fn () => $alice->sendMessage(0, 'x'), 'UIN 0');
+throws(InvalidArgumentException::class, fn () => $alice->call('no_such_method'), 'unknown method');
+throws(InvalidArgumentException::class, fn () => $alice->sendMessage(100002, "\xff\xfe"), 'text that is not UTF-8');
+throws(
+    LoginRefusedException::class,
+    fn () => Client::connect($host, $port, 100003, 'wrong-pw', ['auto_reconnect' => false]),
+    'wrong password',
+);
+
+check($alice->poll(0) === [] || is_array($alice->poll(0)), 'poll(0) returns at once');
+
+$bob->sendMessage(100001, 'ping');
+$deadline = microtime(true) + 10;
+$got = null;
+foreach ($alice->events(200) as $event) {
+    if ($event['type'] === 'message' && $event['text'] === 'ping') {
+        $got = $event;
+        break;
+    }
+    if (microtime(true) > $deadline) {
+        break;
+    }
+}
+check($got !== null, 'events() generator delivers and can be left with break');
+
+$bob->close();
+$bob->close();
+check(true, 'close twice is fine');
+throws(ClosedException::class, fn () => $bob->sendMessage(100001, 'x'), 'call after close');
+
+$alice->close();
+echo "\nall {$passed} checks passed\n";

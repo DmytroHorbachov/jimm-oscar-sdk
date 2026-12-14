@@ -20,8 +20,9 @@ client.sendMessage(100002u, "Привет 👋")
 | Android (Kotlin) | `.so` + Kotlin-обёртка (UniFFI) | привязки генерируются, сборка под NDK — скрипт |
 | iOS / macOS (Swift) | `.xcframework` + Swift-обёртка (UniFFI) | привязки генерируются, сборка — скрипт |
 | Python | модуль + `.dylib/.so` (UniFFI) | проверено на живом сервере |
+| PHP 8.1+ | Composer-пакет `jimm/oscar` (FFI, готовые библиотеки внутри) | проверено на icq.jimm.online, Linux x86_64 и macOS |
 | Flutter | через `flutter_rust_bridge` поверх `oscar-client` | в планах |
-| C / C++ / Delphi | — | в планах (C ABI) |
+| C, Node.js, Ruby, Go | C-библиотека с JSON (`crates/oscar-c`) | работает, на ней построен PHP-пакет |
 
 ## Что умеет
 
@@ -68,11 +69,29 @@ async fn main() -> oscar_client::Result<()> {
 
 Готовый пример: [`crates/oscar-client/examples/echo_bot.rs`](crates/oscar-client/examples/echo_bot.rs).
 
+## Быстрый старт (PHP)
+
+```sh
+composer require jimm/oscar   # репозиторий подключается как vcs, см. docs/PHP.md
+```
+
+```php
+$client = Jimm\Oscar\Client::connect('icq.jimm.online', 5193, 100001, 'secret', ['tls' => true]);
+foreach ($client->events() as $event) {
+    if ($event['type'] === 'message') {
+        $client->sendMessage($event['sender'], 'echo: ' . $event['text']);
+    }
+}
+```
+
+Нужно расширение FFI (`php -m | grep FFI`). Подробности: [docs/PHP.md](docs/PHP.md).
+
 ## Документация
 
 | Документ | Для кого |
 |---|---|
 | [docs/GUIDE.md](docs/GUIDE.md) | разработчикам клиентов: все сценарии с примерами на Rust, Kotlin и Swift |
+| [docs/PHP.md](docs/PHP.md) | PHP-разработчикам: установка через Composer, события, методы, боты |
 | [docs/BINDINGS.md](docs/BINDINGS.md) | как собрать библиотеку под Android, iOS, macOS, Python |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | как устроен SDK внутри и почему именно так |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | заметки о протоколе и особенностях сервера |
@@ -85,6 +104,8 @@ crates/
   oscar-proto/    кодек протокола без ввода-вывода: байты <-> типизированные сообщения
   oscar-client/   асинхронный клиент: сессия, контакт-лист, события, переподключение
   oscar-ffi/      привязки для Kotlin, Swift и Python (UniFFI)
+  oscar-c/        C-библиотека с JSON на входе и выходе; на ней работает PHP
+php/              PHP-пакет: классы, готовые библиотеки, примеры, тесты
 docs/             документация
 scripts/          тестовый сервер, сборка под платформы
 ```
@@ -97,7 +118,7 @@ cargo test --workspace                    # unit- и doc-тесты
 cargo clippy --workspace --all-targets    # линтер (pedantic)
 scripts/test-server.sh start              # поднять open-oscar-server для живых тестов
 OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
-    cargo test -p oscar-client --test live -- --test-threads=1
+    cargo test -p oscar-client --test live
 ```
 
 Нужен Rust 1.88 или новее.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/oscar-proto", "crates/oscar-client", "crates/oscar-ffi"]
+members = ["crates/oscar-proto", "crates/oscar-client", "crates/oscar-ffi", "crates/oscar-c"]
 
 [workspace.package]
 version = "0.1.0"

@@ -4,6 +4,7 @@
 //! auth server:  hello → ChallengeRequest → LoginRequest → (BOS address, cookie)
 //! BOS server:   hello + cookie → HostOnline → ClientVersions → RateParams
 //!               → ICBM params → status → Feedbag query + use → ClientOnline
+//!               → own info query (its reply means the server set us online)
 //! ```
 
 use oscar_proto::consts::{bucp, family, oservice};
@@ -14,7 +15,7 @@ use oscar_proto::messages::feedbag::{self, FeedbagReply};
 use oscar_proto::messages::icbm::AddParameters;
 use oscar_proto::messages::locate::SetCapabilities;
 use oscar_proto::messages::oservice::{
-    ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus,
+    ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus, UserInfoQuery,
 };
 use oscar_proto::messages::{Incoming, decode};
 use oscar_proto::tlv::{Tlv, TlvList};
@@ -33,8 +34,23 @@ pub(crate) struct Established {
     pub(crate) stash: Vec<RawSnac>,
 }
 
-/// Runs the whole sign-on.
+/// Runs the whole sign-on, giving up with [`Error::Timeout`] if the server
+/// stops answering (for example, a plain connection to a TLS port).
+///
+/// The limit covers two TCP connects plus the request timeout for the
+/// exchange itself: 40 seconds with the default settings.
 pub(crate) async fn sign_on(
+    config: &Config,
+    credentials: &Credentials,
+    status: u32,
+) -> Result<Established> {
+    let limit = config.connect_timeout * 2 + config.request_timeout;
+    tokio::time::timeout(limit, run_sign_on(config, credentials, status))
+        .await
+        .map_err(|_| Error::Timeout)?
+}
+
+async fn run_sign_on(
     config: &Config,
     credentials: &Credentials,
     status: u32,
@@ -162,6 +178,11 @@ async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result
 
     let id = conn.next_request_id();
     conn.writer.send_snac(&ClientOnline::default(), id).await?;
+    // The server counts the account as online only once it has processed
+    // ClientOnline; until then messages to it are stored as offline. It
+    // handles one connection's packets in order, so the reply to this query
+    // proves ClientOnline is done, and `connect` returns a usable session.
+    conn.request(&UserInfoQuery, &mut stash).await?;
     debug!(items = items.len(), "signed on");
 
     Ok(Established {
