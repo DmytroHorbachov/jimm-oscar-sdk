@@ -64,8 +64,7 @@ All crates and the native library are now 0.3.0 (`jimm_version()` reports
 - C library: `jimm_close` in a forked child no longer takes the client lock.
 - README no longer says the password never crosses the network; GUIDE and the
   language guides recommend TLS.
-- Composer archives leave out `go/`, `java/`, `dart/`, `flutter/` and
-  `REVIEW_PROMPT.md`.
+- Composer archives leave out `go/`, `java/`, `dart/` and `flutter/`.
 
 ## 0.2.0 — 2026-12-15
 
