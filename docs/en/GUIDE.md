@@ -89,6 +89,15 @@ but someone who records the traffic can recover a 6–8 character password from
 the login exchange offline, and can take over the session with the cookie that
 travels in the open. Messages are not encrypted either.
 
+Port and TLS are set separately: `Config::new(host, 5190)` connects in the
+clear, `Config::new(host, 5193).with_tls(true)` over TLS (5193 is where an
+open-oscar-server behind nginx usually takes TLS). After the password check
+the server names the address of the messaging server (BOS), and the SDK goes
+there with the same `tls` setting. A server reached over TLS names its TLS
+address (`OSCAR_ADVERTISED_LISTENERS_SSL`), so the whole session stays
+encrypted; if that address points at a plain port, sign-on fails after the
+password check.
+
 Signing off:
 
 ```rust
@@ -593,7 +602,10 @@ Differences from the Rust API:
   main thread;
 - search is split into three methods: `searchByUin`, `searchByEmail`,
   `searchByName`;
-- `profile(uin)` returns a flat record with every profile field;
+- `profile(uin)` returns a flat record with every profile field; your own
+  profile is changed with `updateBasicProfile(BasicProfile)` (nickname, names,
+  e-mail, city and the other basic fields) and `updateNotes(text)`, the "more"
+  and "work" sections are not exposed here;
 - ignoring is `addToList(PrivacyList.IGNORE, uin)`;
 - the client profile, status text, x-status and list cache are set in
   `ConnectOptions` (`clientProfile = "qip_2005"`, `statusText`, `xStatus` as

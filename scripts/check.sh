@@ -84,6 +84,23 @@ no_live_credentials_in_tree() {
   ! git grep -nE 'JIMM_(UIN|PASSWORD)=[^ .$"`]' -- . ':!scripts/check.sh'
 }
 
+versions_match() {
+  # Every package manifest carries the version of Cargo.toml.
+  local v bad=0 f found
+  v="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+  for f in dart/pubspec.yaml flutter/pubspec.yaml java/pom.xml \
+           flutter/android/build.gradle flutter/ios/jimm_oscar_flutter.podspec; do
+    case "$f" in
+      *pubspec.yaml) found="$(sed -n 's/^version: //p' "$f")" ;;
+      *pom.xml) found="$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' "$f" | head -1)" ;;
+      *build.gradle) found="$(sed -n "s/^version '\(.*\)'/\1/p" "$f")" ;;
+      *.podspec) found="$(sed -n "s/.*s.version *= *'\(.*\)'/\1/p" "$f")" ;;
+    esac
+    [ "$found" = "$v" ] || { echo "$f: $found, Cargo.toml: $v"; bad=1; }
+  done
+  return "$bad"
+}
+
 msrv_check() {
   local msrv
   msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
@@ -152,6 +169,7 @@ quick() {
 
   step "C header == Native.php declarations" header_matches_php
   step "docs/ru and docs/en have the same files" docs_have_both_languages
+  step "package versions match Cargo.toml" versions_match
   step "git: no build output or secrets tracked" git_hygiene
   step "git: no real credentials in files" no_live_credentials_in_tree
 

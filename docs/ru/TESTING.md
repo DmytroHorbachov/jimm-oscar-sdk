@@ -88,7 +88,9 @@ RUST_LOG=oscar_client=debug cargo run -p oscar-client --example echo_bot -- ...
   `mk6i/open-oscar-server` (main).
 - `.github/workflows/release.yml` выпускает релиз. Чтобы выпустить версию,
   поднимите `version` в `Cargo.toml` (и версии в `java/pom.xml`,
-  `dart/pubspec.yaml`, `flutter/pubspec.yaml` и в документации), добавьте в
+  `dart/pubspec.yaml`, `flutter/pubspec.yaml`, `flutter/android/build.gradle`,
+  `flutter/ios/jimm_oscar_flutter.podspec` и в документации; `check.sh` падает,
+  если версия в манифесте не совпадает с `Cargo.toml`), добавьте в
   `CHANGELOG.md` раздел `## <версия> — <дата>` и запушьте в `main`. Workflow
   соберёт библиотеки на раннерах GitHub (Linux x86_64 и aarch64 в Debian
   bullseye, macOS arm64, Android, iOS), прогонит CI, закоммитит готовые

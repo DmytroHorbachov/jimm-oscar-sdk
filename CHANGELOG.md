@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- macOS 27 refused to load a dylib built by some Rust releases (Homebrew's
+  1.95): their `strip` left the string table misaligned ("mis-aligned LINKEDIT
+  string pool"). On Apple targets `.cargo/config.toml` now has Apple's linker
+  drop the symbols instead. Released libraries were not affected: CI builds
+  them with rustup's toolchain.
+- The Flutter plugin's `build.gradle` and podspec said 0.2.0; they now carry
+  the package version, and `check.sh` checks every manifest against
+  `Cargo.toml`.
+
 ## 0.5.0 — 2026-12-15
 
 For messenger apps: the texts behind a status, as QIP, Miranda and Jimm show them.

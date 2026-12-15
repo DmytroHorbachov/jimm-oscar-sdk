@@ -2,7 +2,7 @@
 # dynamic framework that package:jimm_oscar opens with dart:ffi.
 Pod::Spec.new do |s|
   s.name             = 'jimm_oscar_flutter'
-  s.version          = '0.2.0'
+  s.version          = '0.5.0'
   s.summary          = 'Native jimm_oscar library for Flutter on iOS.'
   s.homepage         = 'https://github.com/DmytroHorbachov/jimm-oscar-sdk'
   s.license          = { :type => 'MIT' }

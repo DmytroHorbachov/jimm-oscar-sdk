@@ -1,0 +1,7 @@
+# Apple targets: Apple's linker drops local symbols and debug info instead of
+# `strip = true` in Cargo.toml. Some Rust releases (Homebrew's 1.95, for one)
+# strip with rust-objcopy, which leaves the string table 4-byte aligned, and the
+# loader of macOS 27 refuses such a dylib ("mis-aligned LINKEDIT string pool").
+# The last -C strip wins over the profile's, so this replaces it.
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-C", "strip=none", "-C", "link-arg=-Wl,-x,-S"]
