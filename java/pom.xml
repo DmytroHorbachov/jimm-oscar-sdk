@@ -6,7 +6,7 @@
 
     <groupId>io.github.dmytrohorbachov</groupId>
     <artifactId>jimm-oscar</artifactId>
-    <version>0.3.0</version>
+    <version>0.3.1</version>
     <packaging>jar</packaging>
 
     <name>jimm-oscar</name>

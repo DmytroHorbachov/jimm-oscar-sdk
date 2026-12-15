@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1 — 2026-12-15
+
+- `change_password`: when the server explicitly refuses the change, the new
+  password is forgotten, so a later reconnect does not try it.
+- Java: a client found by the garbage collector is signed off on its own
+  thread, not on the shared `Cleaner` thread.
+- Dart: if the helper isolate cannot start, its port is closed so the program
+  can exit.
+- Release downloads: `scripts/release-assets.sh` builds one archive per
+  language (C library, PHP, Java, Kotlin/Android, Swift/Apple, Python, Go,
+  Dart, Flutter, Rust) plus `SHA256SUMS`.
+- `build-flutter.sh` no longer stops silently when one of the usual NDK
+  folders is missing.
+
 ## 0.3.0 — 2026-12-15
 
 All crates and the native library are now 0.3.0 (`jimm_version()` reports

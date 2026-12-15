@@ -68,7 +68,7 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.3.0" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.3.1" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |

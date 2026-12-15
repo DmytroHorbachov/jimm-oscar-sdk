@@ -490,14 +490,21 @@ impl Client {
             ));
         }
         supervisor_lock(&self.credentials).begin_password_change(new_password.to_owned());
-        let replies = self
+        let result = self
             .icq(icq::Request::SetPassword {
                 password: new_password.into(),
             })
-            .await?;
-        expect_ack(&replies, icq_c::META_REPLY_SET_PASSWORD)?;
-        supervisor_lock(&self.credentials).confirm_password_change();
-        Ok(())
+            .await
+            .and_then(|replies| expect_ack(&replies, icq_c::META_REPLY_SET_PASSWORD));
+        let mut credentials = supervisor_lock(&self.credentials);
+        match &result {
+            Ok(()) => credentials.confirm_password_change(),
+            // the server said no: the new password is certainly not in use
+            Err(Error::Rejected | Error::Server { .. }) => credentials.forget_unconfirmed(),
+            // no answer: it may be in use; reconnects try it if needed
+            Err(_) => {}
+        }
+        result
     }
 
     // ---- avatars ----------------------------------------------------------

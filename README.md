@@ -48,7 +48,7 @@ own text. Keep credentials in the environment, never in code.
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.3.0" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.3.1" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -128,7 +128,7 @@ Guide: [docs/en/PHP.md](docs/en/PHP.md).
 ### Go
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.1
 ```
 
 ```go
@@ -171,7 +171,7 @@ Guide: [docs/en/JAVA.md](docs/en/JAVA.md). Example: [`java/examples/EchoBot.java
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.3.0 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.3.1 }
 ```
 
 ```dart

@@ -16,7 +16,7 @@ cd "$ROOT"
 android() {
   command -v cargo-ndk >/dev/null || { echo "install: cargo install cargo-ndk" >&2; exit 1; }
   if [ -z "${ANDROID_NDK_HOME:-}" ]; then
-    ANDROID_NDK_HOME="$(ls -d "$HOME"/Library/Android/sdk/ndk/* "$HOME"/Android/Sdk/ndk/* 2>/dev/null | sort -V | tail -1)"
+    ANDROID_NDK_HOME="$(ls -d "$HOME"/Library/Android/sdk/ndk/* "$HOME"/Android/Sdk/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
     export ANDROID_NDK_HOME
   fi
   : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK folder}"

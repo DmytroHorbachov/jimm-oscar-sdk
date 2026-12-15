@@ -66,11 +66,17 @@ public final class JimmClient implements AutoCloseable {
         @Override
         public void run() {
             if (closed.compareAndSet(false, true)) {
-                try {
-                    NativeLib.reply(NativeLib.api().jimm_close(handle));
-                } catch (RuntimeException ignored) {
-                    // nobody to report to
-                }
+                // Signing off can block for seconds; do not hold up the
+                // shared Cleaner thread and the clean-ups queued behind it.
+                Thread t = new Thread(() -> {
+                    try {
+                        NativeLib.reply(NativeLib.api().jimm_close(handle));
+                    } catch (RuntimeException ignored) {
+                        // nobody to report to
+                    }
+                }, "jimm-oscar-close");
+                t.setDaemon(true);
+                t.start();
             }
         }
     }

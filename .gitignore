@@ -30,3 +30,6 @@
 /flutter/example/pubspec.lock
 /flutter/example/*/
 !/flutter/example/lib/
+
+# Release downloads (scripts/release-assets.sh)
+/dist/

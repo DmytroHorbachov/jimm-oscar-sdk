@@ -303,6 +303,7 @@ class _Poller {
       }
     };
     Isolate.spawn(_pollerMain, (replies.sendPort, path), errorsAreFatal: false).then((_) {}, onError: (Object e) {
+      replies.close(); // an open port would keep the program running
       if (!started.isCompleted) started.completeError(e);
     });
     return started.future;
