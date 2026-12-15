@@ -32,7 +32,9 @@ bindgen() {
 }
 
 build_host() {
-    cargo build -p oscar-ffi --release --features "$FEATURES"
+    # bindgen reads the API description from the library's symbol table; a
+    # full strip removes it on Linux, so keep symbols and drop only debug info
+    CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build -p oscar-ffi --release --features "$FEATURES"
     bindgen "$(host_lib)"
     cp "$(host_lib)" "$OUT/python/"
     echo "bindings: $OUT/{kotlin,swift,python}"
