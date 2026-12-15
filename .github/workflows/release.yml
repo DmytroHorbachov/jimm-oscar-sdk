@@ -1,0 +1,197 @@
+# Publishes a release when the version in Cargo.toml changes on main (or by
+# hand from the Actions tab). The version must have a "## <version>" section
+# in CHANGELOG.md and no tag yet.
+#
+# Steps: build the native libraries on GitHub runners, run CI, commit the
+# prebuilt libraries (php/lib, Flutter plugin) to main, tag v<version> and
+# go/v<version>, and create the GitHub release with one download per
+# language (scripts/release-assets.sh).
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released; nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! grep -q "^## $version " CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # glibc 2.31 (Debian bullseye): loads on Ubuntu 20.04+ and Debian 11+.
+  linux:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: rust:1-bullseye
+    steps:
+      - uses: actions/checkout@v4
+      - name: C library and UniFFI library
+        run: |
+          cargo build --release --locked -p oscar-c --features tls
+          cargo build --release --locked -p oscar-ffi --features tls
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            target/release/libjimm_oscar_c.so
+            target/release/libjimm_oscar.so
+          if-no-files-found: error
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: macos-14
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: C library (PHP, Go, Java, Dart on macOS)
+        run: scripts/build-php.sh host
+      - name: Flutter plugin, iOS
+        run: scripts/build-flutter.sh ios
+      - name: Swift, Kotlin and Python bindings, Apple xcframework
+        run: scripts/build-bindings.sh apple
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            php/lib/macos-aarch64/
+            flutter/ios/Frameworks/
+            target/release/libjimm_oscar_c.dylib
+            target/release/libjimm_oscar.dylib
+            out/apple/
+            out/swift/
+            out/kotlin/
+            out/python/
+          if-no-files-found: error
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Flutter plugin and Kotlin libraries
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          scripts/build-flutter.sh android
+          scripts/build-bindings.sh android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: |
+            flutter/android/src/main/jniLibs/
+            out/android/
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, ci, linux, macos, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: target/docker-x86_64/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-aarch64
+          path: target/docker-aarch64/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: .
+
+      - name: Prebuilt libraries into the packages
+        run: |
+          for arch in x86_64 aarch64; do
+            install -D -m 0644 "target/docker-$arch/release/libjimm_oscar_c.so" "php/lib/linux-$arch/libjimm_oscar_c.so"
+          done
+          for f in php/lib/*/* flutter/android/src/main/jniLibs/*/*.so \
+                   flutter/ios/Frameworks/JimmOscarC.xcframework/*/JimmOscarC.framework/JimmOscarC; do
+            strings "$f" | grep -q "jimm-oscar-sdk $VERSION" || { echo "::error::$f is not $VERSION"; exit 1; }
+          done
+
+      - name: Commit the libraries and tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add php/lib flutter/android/src/main/jniLibs flutter/ios/Frameworks
+          if ! git diff --cached --quiet; then
+            git commit -m "release v$VERSION: prebuilt native libraries"
+          fi
+          git tag "v$VERSION"
+          git tag "go/v$VERSION"
+          git push origin "HEAD:${GITHUB_REF_NAME}" "v$VERSION" "go/v$VERSION"
+
+      - name: Release downloads
+        run: SKIP_BUILD=1 scripts/release-assets.sh
+
+      - name: GitHub release
+        run: |
+          awk -v v="## $VERSION " 'index($0, v) == 1 {f = 1; next} /^## / {f = 0} f' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" dist/"$VERSION"/* \
+            --title "v$VERSION" --notes-file notes.md --latest

@@ -79,3 +79,21 @@ The SDK logs through `tracing`. In the example, turn logs on like this:
 ```sh
 RUST_LOG=oscar_client=debug cargo run -p oscar-client --example echo_bot -- ...
 ```
+
+## CI and releases
+
+GitHub Actions run everything; nothing is built or published by hand.
+
+- `.github/workflows/ci.yml` runs `scripts/check.sh full` on every push to
+  `main` and every pull request, with the live tests against a fresh
+  `mk6i/open-oscar-server` (main).
+- `.github/workflows/release.yml` makes a release. To release, raise
+  `version` in `Cargo.toml` (and the versions in `java/pom.xml`,
+  `dart/pubspec.yaml`, `flutter/pubspec.yaml` and the docs), add a
+  `## <version> — <date>` section to `CHANGELOG.md`, and push to `main`. The
+  workflow builds the libraries on GitHub runners (Linux x86_64 and aarch64
+  in Debian bullseye, macOS arm64, Android, iOS), runs CI, commits the
+  prebuilt libraries in `php/lib` and the Flutter plugin, tags `v<version>`
+  and `go/v<version>`, and creates the GitHub release with one download per
+  language. It can also be started by hand from the Actions tab; a version
+  that already has a tag is skipped.

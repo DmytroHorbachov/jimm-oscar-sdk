@@ -225,9 +225,12 @@ live() {
     cargo test -p oscar-client --test live roster_cache
   cp .oscar-test/server.log "$LOG_DIR/server-rust-cache.log" 2>/dev/null || true
 
+  # Every wrapper tests the library built from this checkout, not the
+  # prebuilt ones in php/lib, which are only refreshed at a release.
+  step "build native library" build_native
   if command -v php >/dev/null && grep -qix ffi <<<"$(php -m 2>/dev/null)"; then
     step "restart test server" fresh_server "$src"
-    step "PHP live test" env OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
+    step "PHP live test" env OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 JIMM_OSCAR_LIB="$NATIVE_LIB" \
       php php/tests/live_test.php
     cp .oscar-test/server.log "$LOG_DIR/server-php.log" 2>/dev/null || true
   else
@@ -235,7 +238,6 @@ live() {
   fi
 
   # Go, Java and Dart use 3 sign-ons each: one fresh server covers all three.
-  step "build native library" build_native
   step "restart test server" fresh_server "$src"
   step "Go live test" go_live
   if command -v javac >/dev/null; then

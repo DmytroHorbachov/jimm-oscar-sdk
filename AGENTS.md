@@ -22,6 +22,10 @@ Swift, Python (UniFFI), and PHP, Go, Java, Dart/Flutter (C ABI + FFI).
 | Kotlin/Swift/Python bindings | `scripts/build-bindings.sh host\|android\|apple` |
 | Flutter plugin libraries | `scripts/build-flutter.sh android\|ios` |
 
+Releases are made only by `.github/workflows/release.yml` (raise the version
+and add a CHANGELOG section, push to `main`); do not build or publish them by
+hand. See `docs/en/TESTING.md#ci-and-releases`.
+
 Before handing work back, run the `check` skill (`.claude/skills/check`),
 or `scripts/check.sh` directly.
 

@@ -1,0 +1,75 @@
+# Every check of scripts/check.sh, with the live tests against a fresh
+# open-oscar-server. The release workflow runs it too before publishing.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# github.workflow is the caller's name when the release runs this file, so a
+# release never cancels or is cancelled by the ordinary run on the same push.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CGO_ENABLED: "1"
+
+jobs:
+  check:
+    name: check.sh full
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: open-oscar-server for the live tests
+        uses: actions/checkout@v4
+        with:
+          repository: mk6i/open-oscar-server
+          ref: main
+          path: .ci/open-oscar-server
+
+      - name: Rust (stable and the MSRV)
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy,rustfmt
+          rustup default stable
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: ffi
+          ini-values: ffi.enable=true
+          coverage: none
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: check.sh full
+        env:
+          OSCAR_SERVER_SRC: ${{ github.workspace }}/.ci/open-oscar-server
+        run: scripts/check.sh full

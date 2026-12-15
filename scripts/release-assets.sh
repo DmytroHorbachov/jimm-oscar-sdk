@@ -2,11 +2,18 @@
 # Builds one download per language for a GitHub release into dist/<version>/,
 # plus SHA256SUMS.
 #
-#   scripts/release-assets.sh            # build
-#   gh release upload v<version> dist/<version>/* --clobber
+#   scripts/release-assets.sh            # build everything, then pack
+#   SKIP_BUILD=1 scripts/release-assets.sh  # only pack (the release workflow)
 #
-# Run it on a clean checkout of the release tag. Needs: Docker (Linux
-# builds), Xcode (Apple), the Android NDK with cargo-ndk, and a JDK.
+# Releases are made by .github/workflows/release.yml; it builds the libraries
+# on GitHub runners, puts them where the builds below would, and packs with
+# SKIP_BUILD=1. Building locally needs Docker (Linux), Xcode (Apple), the
+# Android NDK with cargo-ndk, and a JDK.
+#
+# Expected build output when packing:
+#   target/release/libjimm_oscar_c.dylib, target/release/libjimm_oscar.dylib  (macOS arm64)
+#   target/docker-<arch>/release/libjimm_oscar_c.so, libjimm_oscar.so         (Linux x86_64, aarch64)
+#   out/android/jniLibs, out/kotlin, out/apple/JimmOscar.xcframework, out/swift, out/python
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +26,7 @@ NAME="jimm-oscar"
 trap 'rm -rf "$WORK"' EXIT
 
 rm -rf "$DIST" && mkdir -p "$DIST"
+build() { [[ -n "${SKIP_BUILD:-}" ]] || "$@"; }
 
 # Packs folder $2 (inside $WORK) into $DIST/$1.
 pack_zip() { (cd "$WORK" && zip -qr "$DIST/$1" "$2"); }
@@ -47,8 +55,8 @@ linux_build() {
 }
 
 echo "== C library (base of PHP, Go, Java, Dart)"
-cargo build --release --locked -p oscar-c --features tls
-for arch in x86_64 aarch64; do linux_build oscar-c "$arch"; done
+build cargo build --release --locked -p oscar-c --features tls
+for arch in x86_64 aarch64; do build linux_build oscar-c "$arch"; done
 for spec in linux-x86_64:target/docker-x86_64/release/libjimm_oscar_c.so \
             linux-aarch64:target/docker-aarch64/release/libjimm_oscar_c.so \
             macos-aarch64:target/release/libjimm_oscar_c.dylib; do
@@ -76,12 +84,14 @@ export_tree "$NAME-rust-$VERSION" 0 crates Cargo.toml Cargo.lock LICENSE README.
 pack_tgz "$NAME-rust-$VERSION.tar.gz" "$NAME-rust-$VERSION"
 
 echo "== Kotlin / Android (UniFFI)"
-if [ -z "${ANDROID_NDK_HOME:-}" ]; then
-  ANDROID_NDK_HOME="$(ls -d "$HOME"/Library/Android/sdk/ndk/* "$HOME"/Android/Sdk/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
-  export ANDROID_NDK_HOME
+if [[ -z "${SKIP_BUILD:-}" ]]; then
+  if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    ANDROID_NDK_HOME="$(ls -d "$HOME"/Library/Android/sdk/ndk/* "$HOME"/Android/Sdk/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+    export ANDROID_NDK_HOME
+  fi
+  rm -rf out
+  scripts/build-bindings.sh android
 fi
-rm -rf out
-scripts/build-bindings.sh android
 dir="$NAME-android-$VERSION"
 mkdir -p "$WORK/$dir"
 cp -R out/android/jniLibs "$WORK/$dir/jniLibs"
@@ -90,7 +100,7 @@ cp LICENSE "$WORK/$dir/"
 pack_zip "$dir.zip" "$dir"
 
 echo "== Swift / Apple (UniFFI)"
-scripts/build-bindings.sh apple
+build scripts/build-bindings.sh apple
 dir="$NAME-apple-$VERSION"
 mkdir -p "$WORK/$dir"
 cp -R out/apple/JimmOscar.xcframework "$WORK/$dir/"
@@ -98,7 +108,7 @@ cp out/swift/jimm_oscar.swift LICENSE "$WORK/$dir/"
 pack_zip "$dir.zip" "$dir"
 
 echo "== Python (UniFFI)"
-for arch in x86_64 aarch64; do linux_build oscar-ffi "$arch"; done
+for arch in x86_64 aarch64; do build linux_build oscar-ffi "$arch"; done
 for spec in macos-aarch64:target/release/libjimm_oscar.dylib \
             linux-x86_64:target/docker-x86_64/release/libjimm_oscar.so \
             linux-aarch64:target/docker-aarch64/release/libjimm_oscar.so; do

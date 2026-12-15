@@ -78,3 +78,21 @@ SDK пишет через `tracing`. В примере логи включают
 ```sh
 RUST_LOG=oscar_client=debug cargo run -p oscar-client --example echo_bot -- ...
 ```
+
+## CI и релизы
+
+Всё делают GitHub Actions; руками ничего не собирается и не публикуется.
+
+- `.github/workflows/ci.yml` запускает `scripts/check.sh full` на каждый пуш в
+  `main` и каждый pull request, с живыми тестами против свежего
+  `mk6i/open-oscar-server` (main).
+- `.github/workflows/release.yml` выпускает релиз. Чтобы выпустить версию,
+  поднимите `version` в `Cargo.toml` (и версии в `java/pom.xml`,
+  `dart/pubspec.yaml`, `flutter/pubspec.yaml` и в документации), добавьте в
+  `CHANGELOG.md` раздел `## <версия> — <дата>` и запушьте в `main`. Workflow
+  соберёт библиотеки на раннерах GitHub (Linux x86_64 и aarch64 в Debian
+  bullseye, macOS arm64, Android, iOS), прогонит CI, закоммитит готовые
+  библиотеки в `php/lib` и Flutter-плагин, поставит теги `v<версия>` и
+  `go/v<версия>` и создаст релиз на GitHub с отдельным архивом для каждого
+  языка. Его можно запустить и вручную во вкладке Actions; версия, у которой
+  уже есть тег, пропускается.
