@@ -65,6 +65,9 @@ class ConnectOptions {
     this.clientProfile,
     this.statusText,
     this.xStatus,
+    this.awayMessage,
+    this.xStatusTitle,
+    this.xStatusDescription,
     this.rosterCache,
   });
 
@@ -92,6 +95,15 @@ class ConnectOptions {
   /// Mood id (0 to 35) from sign-on on.
   final int? xStatus;
 
+  /// Away message from sign-on on, given to those who ask while away.
+  final String? awayMessage;
+
+  /// X-status title from sign-on on.
+  final String? xStatusTitle;
+
+  /// X-status description from sign-on on.
+  final String? xStatusDescription;
+
   /// What [JimmClient.rosterCache] returned in an earlier run. If the
   /// contact list has not changed since, sign-on does not download it again.
   final List<int>? rosterCache;
@@ -108,6 +120,9 @@ class ConnectOptions {
         if (clientProfile != null) 'client_profile': clientProfile,
         if (statusText != null) 'status_text': statusText,
         if (xStatus != null) 'x_status': xStatus,
+        if (awayMessage != null) 'away_message': awayMessage,
+        if (xStatusTitle != null) 'x_status_title': xStatusTitle,
+        if (xStatusDescription != null) 'x_status_description': xStatusDescription,
         if (rosterCache != null) 'roster_cache': base64Encode(rosterCache!),
       };
 }
@@ -120,6 +135,10 @@ abstract final class EventType {
   static const presenceChanged = 'presence_changed';
   static const message = 'message';
   static const messageAcked = 'message_acked';
+
+  /// Another client read the away message (`what`: `away_message`) or
+  /// x-status text (`x_status`).
+  static const statusRequested = 'status_requested';
   static const typing = 'typing';
   static const authorizationRequested = 'authorization_requested';
   static const authorizationReplied = 'authorization_replied';

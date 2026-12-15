@@ -33,6 +33,17 @@ impl LegacyCharset {
         }
     }
 
+    /// Encodes `text` for a client that reads this charset: in it if every
+    /// character fits, otherwise as UTF-8.
+    pub fn encode(self, text: &str) -> Vec<u8> {
+        let (bytes, _, unmappable) = self.encoding().encode(text);
+        if unmappable {
+            text.as_bytes().to_vec()
+        } else {
+            bytes.into_owned()
+        }
+    }
+
     /// Decodes `bytes`: UTF-8 if valid, otherwise this charset.
     pub fn decode(self, bytes: &[u8]) -> String {
         let bytes = trim_nul(bytes);
@@ -112,6 +123,14 @@ fn trim_nul(bytes: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_for_legacy_clients() {
+        let cp = LegacyCharset::Windows1251;
+        assert_eq!(cp.encode("нет"), vec![0xED, 0xE5, 0xF2]);
+        assert_eq!(cp.encode("нет 🌊"), "нет 🌊".as_bytes());
+        assert_eq!(cp.decode(&cp.encode("ушёл")), "ушёл");
+    }
 
     #[test]
     fn splits_icq_fields_before_decoding() {

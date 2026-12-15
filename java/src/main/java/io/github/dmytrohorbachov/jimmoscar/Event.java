@@ -15,6 +15,8 @@ public final class Event {
     public static final String TYPE_PRESENCE_CHANGED = "presence_changed";
     public static final String TYPE_MESSAGE = "message";
     public static final String TYPE_MESSAGE_ACKED = "message_acked";
+    /** Another client read the away message ({@code what} = {@code away_message}) or x-status text ({@code x_status}). */
+    public static final String TYPE_STATUS_REQUESTED = "status_requested";
     public static final String TYPE_TYPING = "typing";
     public static final String TYPE_AUTHORIZATION_REQUESTED = "authorization_requested";
     public static final String TYPE_AUTHORIZATION_REPLIED = "authorization_replied";

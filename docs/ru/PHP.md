@@ -102,6 +102,9 @@ $client = Client::connect($host, $port, $uin, $password, [
     'client_profile' => 'jimm',          // каким клиентом представляться: ключ из Client::clientProfiles()
     'status_text' => 'на море',          // текстовый статус сразу после входа
     'x_status' => 10,                    // x-статус (настроение) 0–35, см. Client::xStatuses()
+    'x_status_title' => 'Слушаю',        // заголовок и описание x-статуса для тех, кто спросит
+    'x_status_description' => 'Кино',
+    'away_message' => 'Вернусь в пять',  // отдаётся тем, кто спросит, пока вы отошли
     'roster_cache' => $cache,            // $client->rosterCache() из прошлого запуска
 ]);
 ```
@@ -144,6 +147,7 @@ $client = Client::connect($host, $port, $uin, $password, [
 | `presence_changed` | `uin`, `presence` | контакт сменил статус |
 | `message` | `sender`, `text`, `kind`, `sent_at`, `offline` | пришло сообщение |
 | `message_acked` | `to` | сервер принял наше сообщение |
+| `status_requested` | `uin`, `what` | другой клиент прочитал наше `away_message` или описание `x_status`; SDK уже ответил |
 | `typing` | `uin`, `state` | контакт печатает: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | у нас просят авторизацию |
 | `authorization_replied` | `uin`, `granted`, `reason` | ответ на наш запрос |
@@ -224,6 +228,10 @@ UIN везде — целое число.
 | `setIdle(int $seconds)` | сообщить о простое; `0` убирает |
 | `setStatusText(string $text)` | текстовый статус до 251 байта UTF-8; `''` убирает |
 | `setXStatus(?int $id)` | x-статус 0–35; `null` убирает |
+| `setXStatusText(string $title, string $description)` | заголовок (до 128 байт) и описание (до 1024) x-статуса, их получают клиенты, которые спросят, пока x-статус установлен |
+| `setAwayMessage(string $text)` | away-сообщение до 1024 байт, отдаётся в статусах «отошёл», «недоступен», «занят», «не беспокоить»; `''` убирает |
+| `fetchAwayMessage(int $uin): ?string` | away-сообщение контакта: с сервера, затем у его клиента; `null`, если нет или нет ответа за 5 с |
+| `fetchXStatusText(int $uin): ?array` | `title` и `description` контакта, спрашивается у его клиента; `null`, если нет или нет ответа за 5 с |
 | `rosterCache(): string` | контакт-лист в байтах для опции `roster_cache` |
 | `Client::clientProfiles(): array` | пресеты клиентов: `key`, `name` (без подключения) |
 | `Client::xStatuses(): array` | все x-статусы: `id`, `label` (без подключения) |

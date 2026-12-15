@@ -16,20 +16,20 @@ The jar is attached to each GitHub release (`jimm-oscar-<version>.jar`). Add
 it with JNA to the class path:
 
 ```sh
-java -cp jimm-oscar-0.4.0.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.5.0.jar:jna-5.17.0.jar:. MyBot
 ```
 
 With Maven, install the jar into the local repository and depend on it:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.4.0.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.5.0.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -77,7 +77,8 @@ events (then the oldest are dropped and `events_dropped` says how many).
 `legacyCharset` (`windows1251` or `latin1`), `autoReconnect`,
 `requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`,
 `clientProfile` (a `key` from `JimmClient.clientProfiles()`), `statusText`,
-`xStatus` (0–35, list: `JimmClient.xStatuses()`), `rosterCache(byte[])`.
+`xStatus` (0–35, list: `JimmClient.xStatuses()`), `xStatusText(title,
+description)`, `awayMessage`, `rosterCache(byte[])`.
 Unset values keep the library defaults (as in [GO.md](GO.md#options)). Use
 TLS outside a test setup.
 
@@ -99,7 +100,9 @@ The same set as PHP, with Java names: `setStatus(Status)`, `setIdle`,
 `setPrivacyMode`, `setAuthRequired`, `searchByUin`, `searchByEmail`,
 `searchByName`, `profile`, `updateBasicInfo`, `updateMoreInfo`,
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
-`fetchAvatar`, `setStatusText`, `setXStatus(Integer)`, `rosterCache()`,
+`fetchAvatar`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
+`setAwayMessage`, `fetchAwayMessage(long)` (String or null),
+`fetchXStatusText(long)` (map or null), `rosterCache()`,
 `call(method, args)`, `close()`. Descriptions and limits:
 [PHP.md](PHP.md#methods).
 

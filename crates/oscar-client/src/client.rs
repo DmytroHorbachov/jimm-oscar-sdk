@@ -13,6 +13,7 @@ use oscar_proto::messages::feedbag::{
 use oscar_proto::messages::icbm::{SendMessage, Typing, TypingState};
 use oscar_proto::messages::icq::{self, ReplyKind};
 use oscar_proto::messages::oservice::IdleNotification;
+use oscar_proto::messages::relay::XStatusText;
 use tokio::sync::{mpsc, oneshot};
 
 /// Longest message [`Client::send_message`] sends, in bytes as encoded on
@@ -23,6 +24,15 @@ pub const MAX_MESSAGE_BYTES: usize = 8000;
 
 /// Longest status text, in bytes of UTF-8. The server keeps no more.
 pub const MAX_STATUS_TEXT_BYTES: usize = oscar_proto::consts::bart::MAX_STATUS_TEXT;
+
+/// Longest away message, in bytes of UTF-8.
+pub const MAX_AWAY_MESSAGE_BYTES: usize = 1024;
+
+/// Longest x-status title, in bytes of UTF-8.
+pub const MAX_X_STATUS_TITLE_BYTES: usize = 128;
+
+/// Longest x-status description, in bytes of UTF-8.
+pub const MAX_X_STATUS_DESCRIPTION_BYTES: usize = 1024;
 
 use crate::config::{Config, Credentials};
 use crate::domain::{
@@ -174,6 +184,63 @@ impl Client {
     /// reconnects.
     pub async fn set_x_status(&self, x_status: Option<XStatus>) -> Result<()> {
         self.call(|r| Command::SetXStatus(x_status, r)).await
+    }
+
+    /// Sets the away message: the text others get when they ask while this
+    /// user is away, not available, occupied or in do-not-disturb mode.
+    /// Empty clears it. It survives reconnects.
+    ///
+    /// The server keeps it for AIM-style queries; old ICQ clients ask this
+    /// client directly, and the SDK answers them.
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`] if longer than [`MAX_AWAY_MESSAGE_BYTES`].
+    pub async fn set_away_message(&self, text: impl Into<String>) -> Result<()> {
+        let text = text.into();
+        if text.len() > MAX_AWAY_MESSAGE_BYTES {
+            return Err(Error::InvalidArgument("away message is too long"));
+        }
+        self.call(|r| Command::SetAwayMessage(text, r)).await
+    }
+
+    /// Sets the x-status title and description that other clients get when
+    /// they ask (QIP, Miranda and ICQ 5 show them under the mood icon). They
+    /// are given only while an x-status is set ([`Self::set_x_status`]).
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`] if the title is longer than
+    /// [`MAX_X_STATUS_TITLE_BYTES`] or the description than
+    /// [`MAX_X_STATUS_DESCRIPTION_BYTES`].
+    pub async fn set_x_status_text(
+        &self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Result<()> {
+        let text = XStatusText {
+            title: title.into(),
+            description: description.into(),
+        };
+        if text.title.len() > MAX_X_STATUS_TITLE_BYTES {
+            return Err(Error::InvalidArgument("x-status title is too long"));
+        }
+        if text.description.len() > MAX_X_STATUS_DESCRIPTION_BYTES {
+            return Err(Error::InvalidArgument("x-status description is too long"));
+        }
+        self.call(|r| Command::SetXStatusText(text, r)).await
+    }
+
+    /// Asks for `uin`'s away message: first the server, then, for an ICQ
+    /// client that keeps it to itself, that client. `None` if there is
+    /// none, the user is offline, or their client did not answer within a
+    /// few seconds.
+    pub async fn fetch_away_message(&self, uin: Uin) -> Result<Option<String>> {
+        self.call(|r| Command::FetchAwayMessage(uin, r)).await
+    }
+
+    /// Asks `uin`'s client for its x-status title and description. `None`
+    /// if it has none, is offline or did not answer within a few seconds.
+    pub async fn fetch_x_status_text(&self, uin: Uin) -> Result<Option<XStatusText>> {
+        self.call(|r| Command::FetchXStatusText(uin, r)).await
     }
 
     /// Reports how long the user has been inactive; `Duration::ZERO` clears it.

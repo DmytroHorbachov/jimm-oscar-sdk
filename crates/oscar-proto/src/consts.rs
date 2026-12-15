@@ -421,8 +421,18 @@ pub mod user_info {
 pub mod locate {
     /// Set own profile and capabilities.
     pub const SET_INFO: u16 = 0x0004;
+    /// Information about another user.
+    pub const USER_INFO_REPLY: u16 = 0x0006;
+    /// Ask for information about another user.
+    pub const USER_INFO_QUERY2: u16 = 0x0015;
+    /// TLV: MIME type of the away message.
+    pub const TLV_AWAY_MIME: u16 = 0x0003;
+    /// TLV: away message.
+    pub const TLV_AWAY_MESSAGE: u16 = 0x0004;
     /// TLV: capability UUIDs.
     pub const TLV_CAPABILITIES: u16 = 0x0005;
+    /// Query flag: the away message.
+    pub const QUERY_AWAY_MESSAGE: u32 = 0x0000_0002;
 }
 
 /// Capability UUIDs a client advertises.

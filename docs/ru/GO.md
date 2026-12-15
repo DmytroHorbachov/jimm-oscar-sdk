@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0
 ```
 
 Библиотека ищется в таком порядке:
@@ -84,6 +84,8 @@ for ev, err := range client.Events(ctx) {
 | `ClientProfile` | Jimm | каким клиентом представляться: `Key` из `jimmoscar.ClientProfiles()`, например `qip_2005` |
 | `StatusText` | пусто | текстовый статус после входа |
 | `XStatus` | нет | x-статус 0–35 после входа; задаётся через `jimmoscar.Int(10)`; список — `jimmoscar.XStatuses()` |
+| `XStatusTitle`, `XStatusDescription` | пусто | заголовок и описание x-статуса для тех, кто спросит |
+| `AwayMessage` | пусто | отдаётся тем, кто спросит, пока вы отошли |
 | `RosterCache` | нет | `Client.RosterCache()` из прошлого запуска: неизменившийся контакт-лист не скачивается заново |
 
 Вне тестового стенда включайте TLS: без него записанный вход можно подобрать
@@ -108,6 +110,8 @@ for ev, err := range client.Events(ctx) {
 | `UIN() uint32` | свой UIN |
 | `SetStatus(Status)`, `SetIdle(seconds)` | присутствие |
 | `SetStatusText(text)`, `SetXStatus(id *int)` | текстовый статус (до 251 байта) и x-статус; `""` и `nil` убирают |
+| `SetXStatusText(title, description)`, `SetAwayMessage(text)` | описание x-статуса и away-сообщение, см. [PHP.md](PHP.md#методы) |
+| `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | away-сообщение и описание x-статуса контакта; `nil`, если нет или нет ответа за 5 с. Событие `EventStatusRequested` (`UIN`, `What`) — кто прочитал ваши |
 | `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
 | `SetTyping(to, TypingState)` | «печатает…» |

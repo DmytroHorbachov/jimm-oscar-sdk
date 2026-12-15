@@ -219,6 +219,15 @@ pub struct ConnectOptions {
     /// Extended status (mood) id from sign-on on, 0 to 35.
     #[uniffi(default = None)]
     pub x_status: Option<u8>,
+    /// Away message from sign-on on.
+    #[uniffi(default = "")]
+    pub away_message: String,
+    /// X-status title from sign-on on.
+    #[uniffi(default = "")]
+    pub x_status_title: String,
+    /// X-status description from sign-on on.
+    #[uniffi(default = "")]
+    pub x_status_description: String,
     /// Contact list saved by [`JimmClient::roster_cache`] in an earlier run.
     #[uniffi(default = None)]
     pub roster_cache: Option<Vec<u8>>,
@@ -245,6 +254,9 @@ impl std::fmt::Debug for ConnectOptions {
             .field("client_profile", &self.client_profile)
             .field("status_text", &self.status_text)
             .field("x_status", &self.x_status)
+            .field("away_message", &self.away_message)
+            .field("x_status_title", &self.x_status_title)
+            .field("x_status_description", &self.x_status_description)
             .field(
                 "roster_cache",
                 &self
@@ -306,6 +318,24 @@ pub struct PresenceInfo {
     pub x_status: Option<XStatusInfo>,
     /// The contact's client, when it can be told.
     pub client: Option<ClientInfo>,
+}
+
+/// X-status title and description, from [`JimmClient::fetch_x_status_text`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct XStatusText {
+    /// Title.
+    pub title: String,
+    /// Description.
+    pub description: String,
+}
+
+/// What another client asked for, see [`SdkEvent::StatusRequested`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StatusRequest {
+    /// The away message.
+    AwayMessage,
+    /// The x-status title and description.
+    XStatus,
 }
 
 /// Extended status (mood).
@@ -815,6 +845,13 @@ pub enum SdkEvent {
         /// Recipient.
         to: u32,
     },
+    /// Another client read this user's away message or x-status text.
+    StatusRequested {
+        /// Who asked.
+        uin: u32,
+        /// What.
+        what: StatusRequest,
+    },
     /// Typing notification.
     Typing {
         /// Who.
@@ -890,6 +927,14 @@ impl SdkEvent {
             },
             E::MessageReceived(m) => Self::MessageReceived { message: m.into() },
             E::MessageAcked { to } => Self::MessageAcked { to: to.get() },
+            E::StatusRequested { uin, what } => Self::StatusRequested {
+                uin: uin.get(),
+                what: match what {
+                    sdk::StatusRequest::XStatus => StatusRequest::XStatus,
+                    // `AwayMessage` and kinds added later
+                    _ => StatusRequest::AwayMessage,
+                },
+            },
             E::Typing { uin, state } => Self::Typing {
                 uin: uin.get(),
                 state: state.into(),
@@ -992,7 +1037,9 @@ impl JimmClient {
         }
         config = config
             .with_status_text(options.status_text)
-            .with_x_status(options.x_status.map(x_status).transpose()?);
+            .with_x_status(options.x_status.map(x_status).transpose()?)
+            .with_away_message(options.away_message)
+            .with_x_status_text(options.x_status_title, options.x_status_description);
         if let Some(cache) = options.roster_cache {
             config = config.with_roster_cache(&cache);
         }
@@ -1049,6 +1096,33 @@ impl JimmClient {
     pub async fn set_x_status(&self, id: Option<u8>) -> Result<()> {
         let x = id.map(x_status).transpose()?;
         Ok(self.inner.set_x_status(x).await?)
+    }
+
+    /// Sets the away message others get while this user is away; empty
+    /// clears it. At most 1024 bytes of UTF-8.
+    pub async fn set_away_message(&self, text: String) -> Result<()> {
+        Ok(self.inner.set_away_message(text).await?)
+    }
+
+    /// Sets the x-status title (at most 128 bytes) and description (at most
+    /// 1024 bytes), given to clients that ask while an x-status is set.
+    pub async fn set_x_status_text(&self, title: String, description: String) -> Result<()> {
+        Ok(self.inner.set_x_status_text(title, description).await?)
+    }
+
+    /// Asks for a contact's away message; `None` if there is none or no
+    /// answer came.
+    pub async fn fetch_away_message(&self, uin: u32) -> Result<Option<String>> {
+        Ok(self.inner.fetch_away_message(self::uin(uin)?).await?)
+    }
+
+    /// Asks a contact's client for its x-status title and description.
+    pub async fn fetch_x_status_text(&self, uin: u32) -> Result<Option<XStatusText>> {
+        let text = self.inner.fetch_x_status_text(self::uin(uin)?).await?;
+        Ok(text.map(|t| XStatusText {
+            title: t.title,
+            description: t.description,
+        }))
     }
 
     /// The contact list as bytes to keep for the next run; pass them as

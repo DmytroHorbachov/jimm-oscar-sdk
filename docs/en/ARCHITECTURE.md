@@ -231,7 +231,8 @@ crates/oscar-proto/src/
   snac.rs          SNAC header
   charset.rs       text charsets
   status.rs        statuses
-  messages/        one file per SNAC family: auth, oservice, locate, icbm, feedbag, bart, icq, user_info
+  messages/        one file per SNAC family: auth, oservice, locate, icbm, feedbag, bart, icq, user_info;
+                   relay: messages between clients over the server (away message, Xtraz)
 crates/oscar-client/src/
   client.rs        public API
   config.rs        settings, reconnect policy, credentials

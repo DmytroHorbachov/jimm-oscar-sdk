@@ -13,6 +13,7 @@ use oscar_proto::messages::auth::{
 };
 use oscar_proto::messages::feedbag::{self, FeedbagReply};
 use oscar_proto::messages::icbm::AddParameters;
+use oscar_proto::messages::locate::SetAwayMessage;
 use oscar_proto::messages::oservice::{
     ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus, SetStatusText,
     UserInfoQuery,
@@ -197,6 +198,14 @@ async fn handshake(
             text: appearance.status_text.clone(),
         };
         conn.writer.send_snac(&text, id).await?;
+    }
+    let away = appearance.published_away_message();
+    if !away.is_empty() {
+        let id = conn.next_request_id();
+        let message = SetAwayMessage {
+            text: away.to_owned(),
+        };
+        conn.writer.send_snac(&message, id).await?;
     }
 
     let roster = match cached.filter(|r| r.last_update() != 0) {

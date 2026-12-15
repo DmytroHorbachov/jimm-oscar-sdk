@@ -216,6 +216,41 @@ public final class JimmClient implements AutoCloseable {
     }
 
     /**
+     * Sets the text others get when they ask while the user is away, not
+     * available, occupied or in do-not-disturb mode; empty clears it. At most
+     * 1024 bytes of UTF-8.
+     */
+    public void setAwayMessage(String text) {
+        call("set_away_message", args("text", text));
+    }
+
+    /**
+     * Sets the x-status title (at most 128 bytes) and description (at most
+     * 1024 bytes) given to clients that ask while an x-status is set.
+     */
+    public void setXStatusText(String title, String description) {
+        call("set_x_status_text", args("title", title, "description", description));
+    }
+
+    /**
+     * Asks for a contact's away message: from the server, then from the
+     * contact's client. Null if there is none or no answer came.
+     */
+    public String fetchAwayMessage(long uin) {
+        return (String) call("fetch_away_message", args("uin", uin));
+    }
+
+    /**
+     * Asks a contact's client for its x-status text: a map with
+     * {@code title} and {@code description}, or null if there is none or no
+     * answer came within a few seconds.
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> fetchXStatusText(long uin) {
+        return (Map<String, Object>) call("fetch_x_status_text", args("uin", uin));
+    }
+
+    /**
      * The contact list as bytes to keep for the next run; pass them to
      * {@link Options#rosterCache(byte[])}.
      */

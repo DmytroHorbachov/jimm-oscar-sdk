@@ -1,115 +1,167 @@
 # jimm-oscar-sdk
 
-A production-ready ICQ client core for [jimm.online](https://jimm.online) and
-any server running [open-oscar-server](https://github.com/mk6i/open-oscar-server).
+The ICQ client core for messenger apps on [jimm.online](https://jimm.online)
+and any server running [open-oscar-server](https://github.com/mk6i/open-oscar-server).
 
-The OSCAR protocol (FLAP, SNAC, TLV, MD5 sign-on, server-side contact list,
-offline messages) is implemented once, in Rust, and tested against a real
-server. Your app only needs a UI or bot logic, in the language you already use.
+Everything a classic ICQ client does on the wire is implemented once, in
+Rust, and tested against a real server on every commit: sign-on, contact
+list, presence, messages, statuses, authorization, profiles and avatars. An
+app adds only its UI: Kotlin for Android, Swift for iOS and macOS, or
+Flutter for both. Bots and services use the same core from PHP, Go, Java or
+Python.
 
 [![Release](https://img.shields.io/github/v/release/DmytroHorbachov/jimm-oscar-sdk)](https://github.com/DmytroHorbachov/jimm-oscar-sdk/releases)
+[![CI](https://github.com/DmytroHorbachov/jimm-oscar-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/DmytroHorbachov/jimm-oscar-sdk/actions/workflows/ci.yml)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+## What an app gets
+
+| Area | What you get |
+|---|---|
+| Sign-on | MD5 login and TLS. If the connection drops, the client reconnects with backoff and keeps the status, texts and contact list. Use TLS: without it a recorded login can be cracked offline |
+| Contact list | Groups and contacts: add, remove, rename, move. Aliases and "awaiting authorization". Cached between runs, so an unchanged list is not downloaded again |
+| Presence | For every contact, as events: Online, Away, N/A, Occupied, DND, Free for chat or Invisible, plus idle time, online since and avatar |
+| Statuses | Status text, x-status (36 mood icons, as in Jimm, QIP and Miranda) with its title and description, and away message. Set your own and read contacts', from the server or straight from their QIP, Miranda or Jimm. An event tells you who read yours |
+| Clients | Detects a contact's client (QIP, Miranda, Jimm, ICQ 6, Kopete, …). Presents itself as Jimm or one of 15 presets |
+| Messages | Send and receive, including UTF-16, emoji and cp1251 from old clients. Delivery acks, "typing…", auto-replies, and messages that old clients relay through the server |
+| Offline | Offline messages fetched after sign-on, then deleted on the server |
+| Authorization | Request, reply, "you were added", pre-authorization, remove yourself from someone's list |
+| Privacy | Ignore list, visible and invisible lists, privacy modes, "authorization required", web aware |
+| Directory and profile | Search by UIN, e-mail or name. Short and full profiles, editing your own, changing the password |
+| Avatars | Upload your own, download contacts' |
 
 ## Platforms
 
 | Language | Package | Status |
 |---|---|---|
-| Rust | crate `oscar-client` (async, tokio) | tested on a live server |
 | Kotlin / Android | `.so` + Kotlin bindings (UniFFI) | builds for arm64-v8a, armeabi-v7a, x86_64 |
 | Swift / iOS, macOS | `JimmOscar.xcframework` + Swift bindings (UniFFI) | builds |
+| Dart / Flutter | `jimm_oscar` + plugin `jimm_oscar_flutter` (Android, iOS) | Dart tested on a live server; Flutter app builds for Android and iOS |
+| Rust | crate `oscar-client` (async, tokio) | tested on a live server |
 | Python | module + `.dylib`/`.so` (UniFFI) | tested on a live server |
 | PHP 8.1+ | Composer package `jimm/oscar` (FFI, libraries included) | tested on a live server, Linux and macOS |
 | Go 1.23+ | `github.com/DmytroHorbachov/jimm-oscar-sdk/go` (cgo) | tested on a live server |
 | Java 11+ | `io.github.dmytrohorbachov:jimm-oscar` (JNA, libraries in the jar) | tested on a live server |
-| Dart / Flutter | `jimm_oscar` + plugin `jimm_oscar_flutter` (Android, iOS) | Dart tested on a live server; Flutter app builds for Android and iOS |
 | C and anything with an FFI | `crates/oscar-c`, JSON in and out | the base of PHP, Go, Java and Dart |
 
-## Features
+## Downloads
 
-| Area | What you get |
-|---|---|
-| Sign-on | MD5 login, TLS, automatic reconnect with backoff, status kept across reconnects. Use TLS: without it a recorded login can be cracked offline and the session taken over |
-| Messages | send and receive, UTF-16 and emoji, cp1251 from old clients, server delivery acks, "typing…", auto-replies |
-| Offline | offline messages fetched and deleted after sign-on |
-| Status | Online, Away, N/A, Occupied, DND, Free for chat, Invisible, idle time; status text and x-status (36 moods), own and contacts' |
-| Clients | tells which client a contact uses (QIP, Miranda, Jimm, ICQ 6, Kopete, …); presents itself as Jimm or one of 15 presets |
-| Contact list | groups (create, rename, delete), contacts (add, remove, rename, move), aliases; cache between runs: an unchanged list is not downloaded again |
-| Authorization | request, reply, "you were added", pre-authorization, remove yourself from someone's list |
-| Privacy | ignore, visible and invisible lists, privacy modes, "authorization required", web aware |
-| Directory | search by UIN, e-mail, name; short and full profiles |
-| Profile | edit basic, more, work info and "about me"; change password |
-| Avatars | upload your own, download others' |
+Every [release](https://github.com/DmytroHorbachov/jimm-oscar-sdk/releases)
+has one archive per language, plus `SHA256SUMS`:
+
+- for apps: `android`, `apple` (xcframework and Swift), `flutter`, `dart`;
+- for services and bots: `rust`, `php`, `go`, the Java `.jar`, and `python`
+  and `c` for each platform.
+
+GitHub Actions builds them from the tagged commit after every check has
+passed. Nothing is built by hand.
 
 ## Quick start
 
-Every example is an echo bot: it signs on and answers each message with its
-own text. Keep credentials in the environment, never in code.
-
-### Rust
-
-```toml
-[dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.4.0" }
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust
-use oscar_client::{Client, Config, Credentials, Event};
-
-#[tokio::main]
-async fn main() -> oscar_client::Result<()> {
-    let uin = std::env::var("JIMM_UIN").expect("JIMM_UIN").parse().expect("a number");
-    let password = std::env::var("JIMM_PASSWORD").expect("JIMM_PASSWORD");
-    let (client, mut events) =
-        Client::connect(Config::new("jimm.online", 5190), Credentials::new(uin, password)).await?;
-
-    while let Some(event) = events.recv().await {
-        if let Event::MessageReceived(msg) = event {
-            client.send_message(msg.from, format!("echo: {}", msg.text)).await?;
-        }
-    }
-    Ok(())
-}
-```
-
-Full example: [`crates/oscar-client/examples/echo_bot.rs`](crates/oscar-client/examples/echo_bot.rs).
+Keep UINs and passwords out of code. Read them from settings, the keychain
+or the environment.
 
 ### Kotlin (Android)
 
 ```kotlin
 class ChatViewModel : ViewModel(), EventListener {
     private var client: JimmClient? = null
+    val contacts = MutableStateFlow<RosterInfo?>(null)
 
-    fun login(uin: UInt, password: String) = viewModelScope.launch {
+    fun login(uin: UInt, password: String, cache: ByteArray?) = viewModelScope.launch {
         client = JimmClient.connect(
-            ConnectOptions(host = "jimm.online", port = 5190u, uin = uin, password = password),
+            ConnectOptions(
+                host = "jimm.online", port = 5190u, uin = uin, password = password,
+                statusText = "на связи", rosterCache = cache,
+            ),
             this@ChatViewModel,
         )
     }
 
     override fun onEvent(event: SdkEvent) {
-        if (event is SdkEvent.MessageReceived) {
-            viewModelScope.launch { client?.sendMessage(event.message.sender, "echo: ${event.message.text}") }
+        when (event) {
+            is SdkEvent.RosterLoaded -> contacts.value = event.roster
+            is SdkEvent.PresenceChanged -> { /* status, status text, x-status, client of event.uin */ }
+            is SdkEvent.MessageReceived -> { /* show event.message */ }
+            is SdkEvent.StatusRequested -> { /* event.uin read your status */ }
+            else -> {}
         }
     }
+
+    fun send(to: UInt, text: String) = viewModelScope.launch { client?.sendMessage(to, text) }
+    fun moodOf(uin: UInt) = viewModelScope.launch { client?.fetchXStatusText(uin) }
 }
 ```
 
-Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#android).
+Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#android). All
+scenarios: [docs/en/GUIDE.md](docs/en/GUIDE.md).
 
 ### Swift (iOS, macOS)
 
 ```swift
 let client = try await JimmClient.connect(
-    options: ConnectOptions(host: "jimm.online", port: 5190, uin: 100001, password: password),
+    options: ConnectOptions(host: "jimm.online", port: 5190, uin: uin, password: password),
     listener: listener
 )
+try await client.setStatus(status: .away)
+try await client.setAwayMessage(text: "Back at five")
+let away = try await client.fetchAwayMessage(uin: 100002)
 try await client.sendMessage(to: 100002, text: "Hello 👋")
 ```
 
 Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#ios-and-macos).
 
-### PHP
+### Flutter
+
+```yaml
+dependencies:
+  jimm_oscar_flutter:
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.5.0 }
+```
+
+```dart
+final client = await JimmClient.connect('jimm.online', 5190, uin, password,
+    const ConnectOptions(statusText: 'на связи', xStatus: 10));
+client.events().listen((e) {
+  switch (e.type) {
+    case EventType.rosterLoaded: // e.data['roster']
+    case EventType.presenceChanged: // e.data['presence']
+    case EventType.message: // e.sender, e.text
+  }
+});
+final mood = await client.fetchXStatusText(100002); // {title, description} or null
+```
+
+Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flutter/example/lib/main.dart).
+
+### Rust
+
+```toml
+[dependencies]
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.5.0" }
+tokio = { version = "1", features = ["full"] }
+```
+
+```rust
+use oscar_client::{Client, Config, Credentials, Event};
+
+let config = Config::new("jimm.online", 5190).with_away_message("Back at five");
+let (client, mut events) = Client::connect(config, Credentials::new(uin, password)).await?;
+while let Some(event) = events.recv().await {
+    match event {
+        Event::RosterLoaded(roster) => { /* groups and contacts */ }
+        Event::PresenceChanged { uin, presence } => { /* … */ }
+        Event::MessageReceived(msg) => client.send_message(msg.from, "got it").await?,
+        _ => {}
+    }
+}
+```
+
+Example: [`crates/oscar-client/examples/echo_bot.rs`](crates/oscar-client/examples/echo_bot.rs).
+
+### Bots: PHP, Go, Java
+
+Bots use the same core through a JSON API and a polling loop. An echo bot in PHP:
 
 ```sh
 composer require jimm/oscar   # add the repository as vcs, see docs/en/PHP.md
@@ -124,100 +176,38 @@ foreach ($client->events() as $event) {
 }
 ```
 
-Guide: [docs/en/PHP.md](docs/en/PHP.md).
+Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0`) and Java
+work the same way. Guides: [PHP](docs/en/PHP.md), [Go](docs/en/GO.md),
+[Java](docs/en/JAVA.md). Examples: [`go/examples`](go/examples/echobot/main.go)
+and [`java/examples`](java/examples/EchoBot.java).
 
-### Go
+## Running it well
 
-```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
-```
-
-```go
-client, err := jimmoscar.Connect("jimm.online", 5190, uin, os.Getenv("JIMM_PASSWORD"), nil)
-if err != nil {
-    log.Fatal(err)
-}
-defer client.Close()
-
-for ev, err := range client.Events(ctx) {
-    if err != nil {
-        log.Fatal(err)
-    }
-    if ev.Type == jimmoscar.EventMessage && ev.Kind != "auto_reply" {
-        _ = client.SendMessage(ev.Sender, "echo: "+ev.Text)
-    }
-}
-```
-
-Guide: [docs/en/GO.md](docs/en/GO.md). Example: [`go/examples/echobot`](go/examples/echobot/main.go).
-
-### Java
-
-```java
-try (JimmClient client = JimmClient.connect("jimm.online", 5190, uin, System.getenv("JIMM_PASSWORD"), null)) {
-    while (true) {
-        for (Event e : client.poll(Duration.ofSeconds(1))) {
-            if (Event.TYPE_MESSAGE.equals(e.type()) && !"auto_reply".equals(e.kind())) {
-                client.sendMessage(e.sender(), "echo: " + e.text());
-            }
-        }
-    }
-}
-```
-
-Guide: [docs/en/JAVA.md](docs/en/JAVA.md). Example: [`java/examples/EchoBot.java`](java/examples/EchoBot.java).
-
-### Dart and Flutter
-
-```yaml
-dependencies:
-  jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.4.0 }
-```
-
-```dart
-final client = await JimmClient.connect('jimm.online', 5190, uin, password);
-client.events().listen((e) {
-  if (e.type == EventType.message && e.kind != 'auto_reply') {
-    client.sendMessage(e.sender, 'echo: ${e.text}');
-  }
-});
-```
-
-Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flutter/example/lib/main.dart).
-
-## Running in production
-
-- **One client per account, for the life of the process.** The client keeps
-  the connection, answers server keep-alives and reconnects with backoff by
-  itself. Do not connect per request.
+- **One client per account, for the life of the app or process.** It keeps the
+  connection, answers keep-alives and reconnects by itself.
 - **Read events continuously.** They queue until you read them.
+- **Keep the contact list cache** (`roster_cache`) between runs. Sign-on is
+  faster and uses less mobile traffic.
 - **Mind the sign-on limit.** open-oscar-server allows 10 sign-ons per IP,
-  then one per minute. A crash loop gets `login_refused` ("too many logins").
-- **A timeout on send is not a failure.** The message may still arrive; do not
+  then one per minute.
+- **A timeout on send is not a failure.** The message may still arrive. Do not
   resend blindly.
 - **Terminal disconnects.** After `signed_on_elsewhere`, `login_refused` or
-  `gave_up` the client stops; create a new one if you need to.
-- **Secrets.** Pass UINs and passwords through environment variables or a
-  secret store. `.env` is git-ignored.
+  `gave_up` the client stops. Create a new one if you need to.
 - **TLS.** Use it where the server offers it (port 5193 on icq.jimm.online).
-
-A systemd unit for a bot is in [docs/en/PHP.md](docs/en/PHP.md#running-a-bot-on-a-server);
-the same setup works for Go and Java bots.
 
 ## Documentation
 
 | Document | For |
 |---|---|
 | [GUIDE.md](docs/en/GUIDE.md) | app developers: every scenario with Rust, Kotlin and Swift examples |
-| [PHP.md](docs/en/PHP.md) | PHP: Composer, events, methods, errors, bots on a server |
-| [GO.md](docs/en/GO.md) | Go |
-| [JAVA.md](docs/en/JAVA.md) | Java |
-| [DART.md](docs/en/DART.md) | Dart and Flutter |
 | [BINDINGS.md](docs/en/BINDINGS.md) | building for Android, iOS, macOS, Python, Flutter |
+| [DART.md](docs/en/DART.md) | Dart and Flutter |
+| [PHP.md](docs/en/PHP.md), [GO.md](docs/en/GO.md), [JAVA.md](docs/en/JAVA.md) | PHP, Go and Java, bots on a server |
 | [ARCHITECTURE.md](docs/en/ARCHITECTURE.md) | how the SDK is built inside, and why |
 | [PROTOCOL.md](docs/en/PROTOCOL.md) | protocol notes and server quirks |
-| [TESTING.md](docs/en/TESTING.md) | running the tests, including against a live server |
+| [TESTING.md](docs/en/TESTING.md) | tests, CI and releases |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
 
 The same documents in Russian: [docs/ru/](docs/ru/). Rules for AI agents
 working on the code: [AGENTS.md](AGENTS.md).
@@ -230,16 +220,17 @@ crates/
   oscar-client/   async client: session, contact list, events, reconnect
   oscar-ffi/      Kotlin, Swift and Python bindings (UniFFI)
   oscar-c/        C library with JSON in and out
+flutter/          Flutter plugin: native libraries for Android and iOS, example app
+dart/             Dart package (dart:ffi)
 php/              PHP package: classes, prebuilt libraries, examples, tests
 go/               Go package (cgo)
 java/             Java package (JNA)
-dart/             Dart package (dart:ffi)
-flutter/          Flutter plugin: native libraries for Android and iOS, example app
 docs/             documentation: en/ and ru/
 scripts/          checks, test server, builds for every platform
+.github/          CI and release workflows
 ```
 
-## Building and testing
+## Development
 
 ```sh
 cargo build --workspace
@@ -250,12 +241,14 @@ scripts/check.sh full     # + live tests of every language against a local open-
 `full` expects open-oscar-server sources in `../open-oscar-server` (or
 `OSCAR_SERVER_SRC`) and Go to build them. Rust 1.88 or newer.
 
-| Build | Command |
-|---|---|
-| PHP libraries (macOS, Linux via Docker) | `scripts/build-php.sh all` |
-| Kotlin, Swift, Python bindings | `scripts/build-bindings.sh host\|android\|apple` |
-| Flutter plugin libraries | `scripts/build-flutter.sh android\|ios` |
-| Java jar | `java/build.sh` |
+CI runs `check.sh full` on every push and pull request. A release starts when
+the version in `Cargo.toml` changes on `main`. The release workflow then:
+
+1. builds the libraries for Linux, macOS, Android and iOS;
+2. commits them and tags `v<version>`;
+3. publishes the archives.
+
+See [TESTING.md](docs/en/TESTING.md#ci-and-releases).
 
 ## License
 

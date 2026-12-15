@@ -67,7 +67,7 @@ let (client, mut events) = Client::connect(config, credentials).await?;
 |---|---|---|
 | `with_tls(true)` | выкл. | TLS (нужна фича `tls`) |
 | `with_initial_status(s)` | `Online` | статус сразу после входа |
-| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.4.0» | имя и версия клиента, которые видит сервер |
+| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.5.0» | имя и версия клиента, которые видит сервер |
 | `with_legacy_charset(c)` | `Windows1251` | кодировка старых клиентов (Jimm на J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 с | сколько ждать ответа на команду |
 | `with_keepalive_interval(d)` | 60 с | как часто слать пинг |
@@ -77,6 +77,8 @@ let (client, mut events) = Client::connect(config, credentials).await?;
 | `with_profile(ClientProfile)` | Jimm | каким клиентом представляться, см. [раздел 4](#4-статус) |
 | `with_status_text(text)` | пусто | текстовый статус сразу после входа |
 | `with_x_status(Option<XStatus>)` | нет | x-статус (настроение) сразу после входа |
+| `with_x_status_text(title, description)` | пусто | заголовок и описание x-статуса, см. [раздел 4](#4-статус) |
+| `with_away_message(text)` | пусто | away-сообщение, см. [раздел 4](#4-статус) |
 | `with_roster_cache(&[u8])` | нет | контакт-лист из прошлого запуска, см. [раздел 6](#6-контакт-лист) |
 
 Пароль в `Credentials` не попадает в логи: `Debug` выводит `<redacted>`.
@@ -105,6 +107,7 @@ while let Some(event) = events.recv().await {
         Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
         Event::MessageReceived(msg) => show_message(&msg),
         Event::MessageAcked { to } => mark_delivered(to),
+        Event::StatusRequested { uin, what } => note_reader(uin, what),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
         Event::AuthorizationReplied { uin, granted, reason } => {}
@@ -126,6 +129,7 @@ while let Some(event) = events.recv().await {
 | `PresenceChanged` | контакт вошёл, вышел, сменил статус или аватар |
 | `MessageReceived` | новое сообщение; `msg.offline == true` — пришло, пока вы были не в сети |
 | `MessageAcked` | сервер принял ваше сообщение |
+| `StatusRequested` | другой клиент прочитал ваше away-сообщение или описание x-статуса (`what`); SDK уже ответил |
 | `Typing` | собеседник печатает, остановился или стёр текст |
 | `AuthorizationRequested` | кто-то хочет добавить вас |
 | `AuthorizationReplied` | ответ на ваш запрос |
@@ -180,6 +184,46 @@ Miranda: `XStatus::new(id)` для id от 0 до 35, `XStatus::all()` — ве�
 `label()` — английское название. Оба сохраняются после переподключения.
 
 У контакта: `info.status_text: Option<String>` и `info.x_status: Option<XStatus>`.
+
+### Заголовок и описание x-статуса
+
+QIP, Miranda и ICQ 5 показывают под иконкой настроения заголовок и описание.
+В присутствие они не входят: клиент спрашивает их, когда пользователь
+открывает контакт, а клиент собеседника отвечает.
+
+```rust
+client.set_x_status_text("Слушаю", "Кино — «Группа крови»").await?;
+let text = client.fetch_x_status_text(uin).await?;   // Option<XStatusText>
+```
+
+Пока x-статус установлен, SDK отвечает на такие вопросы сам. Если заголовка
+и описания нет, он отвечает названием настроения. Заголовок до 128 байт
+(`MAX_X_STATUS_TITLE_BYTES`), описание до 1024 (`MAX_X_STATUS_DESCRIPTION_BYTES`).
+`fetch_x_status_text` возвращает `None`, если текста нет, контакт не в сети
+или его клиент не ответил за 5 секунд. Многие клиенты не отвечают никогда.
+
+### Away-сообщение
+
+Текст, который получают те, кто спросил, пока вы отошли:
+
+```rust
+client.set_away_message("Вернусь в пять").await?;   // "" очищает
+client.set_status(Status::Away).await?;
+let theirs = client.fetch_away_message(uin).await?;   // Option<String>
+```
+
+Его отдают только в статусах «Отошёл», «Недоступен», «Занят» и «Не
+беспокоить». В «В сети», «Готов поболтать» и «Невидимый» сервер его не
+хранит: иначе AIM-клиенты видели бы вас отошедшим. До 1024 байт
+(`MAX_AWAY_MESSAGE_BYTES`).
+
+`fetch_away_message` сначала спрашивает сервер. Старые ICQ-клиенты (QIP,
+Miranda, Jimm, &RQ) держат сообщение у себя. Если собеседник отошёл в таком
+клиенте, SDK спрашивает этот клиент и ждёт ответа до 5 секунд. На такие же
+вопросы от них SDK отвечает сам.
+
+`Event::StatusRequested { uin, what }` сообщает, кто прочитал ваше
+away-сообщение или описание x-статуса. В Jimm это называлось «волшебный глаз».
 
 ### Клиент собеседника
 
@@ -433,7 +477,7 @@ Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connec
 ```
 
 После переподключения SDK сверяет контакт-лист (скачивает его, только если он
-изменился), восстанавливает статус, текстовый статус и x-статус и забирает
+изменился), восстанавливает статус, текстовый статус, x-статус и away-сообщение и забирает
 офлайн-сообщения. Пока связи нет, в том числе во время попытки
 входа, команды сразу возвращают `Error::NotConnected`: покажите пользователю
 «нет связи» и повторите позже. Если сервер ответил, что входов с этого IP
@@ -549,8 +593,13 @@ try await client.sendMessage(to: 100002, text: "Привет")
 - игнор — это `addToList(PrivacyList.IGNORE, uin)`;
 - профиль клиента, текстовый статус, x-статус и кэш списка задаются в
   `ConnectOptions` (`clientProfile = "qip_2005"`, `statusText`, `xStatus` —
-  номер 0–35, `rosterCache`); кэш берётся из `client.rosterCache()`, списки
+  номер 0–35, `xStatusTitle`, `xStatusDescription`, `awayMessage`,
+  `rosterCache`); кэш берётся из `client.rosterCache()`, списки
   пресетов и x-статусов — `clientProfiles()` и `xStatuses()`;
+- `fetchXStatusText(uin)` возвращает запись `XStatusText` (`title`,
+  `description`) или null, `fetchAwayMessage(uin)` — строку или null;
+  у `SdkEvent.StatusRequested` есть `uin` и `what` (`AWAY_MESSAGE`,
+  `X_STATUS`);
 - у контакта в `PresenceInfo` есть `statusText`, `xStatus` (`id`, `label`) и
   `client` (`name`, `version`).
 

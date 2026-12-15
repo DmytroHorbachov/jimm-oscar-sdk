@@ -57,7 +57,14 @@ void main() {
 
     final alice = await JimmClient.connect(host, port, 100001, 'pw100001');
     final bob = await JimmClient.connect(host, port, 100002, 'pw100002',
-        const ConnectOptions(initialStatus: Status.away, clientProfile: 'qip_infium', statusText: 'из Dart', xStatus: 5));
+        const ConnectOptions(
+            initialStatus: Status.away,
+            clientProfile: 'qip_infium',
+            statusText: 'из Dart',
+            xStatus: 5,
+            awayMessage: 'отошёл из Dart',
+            xStatusTitle: 'Думаю',
+            xStatusDescription: 'о Dart'));
     addTearDown(alice.close);
     addTearDown(bob.close);
     expect([alice.uin, bob.uin], [100001, 100002]);
@@ -72,6 +79,12 @@ void main() {
     expect(roster.keys, containsAll(['groups', 'contacts', 'privacy_mode']));
     final cache = await alice.rosterCache();
     expect(String.fromCharCodes(cache.take(4)), 'JRC1');
+    expect(await alice.fetchAwayMessage(100002), 'отошёл из Dart');
+    final read = waitFor(bob, (e) => e.type == EventType.statusRequested);
+    expect(await alice.fetchXStatusText(100002), {'title': 'Думаю', 'description': 'о Dart'});
+    expect((await read).data['what'], 'x_status');
+    await bob.setAwayMessage('');
+    expect(await alice.fetchAwayMessage(100002), isNull);
     await bob.setStatusText('снова из Dart');
     await bob.setXStatus(null);
     await expectLater(bob.setXStatus(36), kind(ErrorKind.invalidArgument));

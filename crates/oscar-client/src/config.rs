@@ -5,6 +5,7 @@ use std::time::Duration;
 use oscar_proto::identity::KnownClient;
 use oscar_proto::identity::{ClientProfile, XStatus};
 use oscar_proto::messages::auth::ClientIdentity;
+use oscar_proto::messages::relay::XStatusText;
 use oscar_proto::{LegacyCharset, Status};
 
 use crate::domain::{Roster, Uin};
@@ -57,6 +58,10 @@ pub struct Config {
     pub initial_status_text: String,
     /// Extended status (mood) set at sign-on.
     pub initial_x_status: Option<XStatus>,
+    /// Away message set at sign-on, see [`crate::Client::set_away_message`].
+    pub initial_away_message: String,
+    /// X-status title and description set at sign-on.
+    pub initial_x_status_text: XStatusText,
     /// Contact list kept from an earlier run, see [`Roster::to_cache`].
     pub roster_cache: Option<Roster>,
 }
@@ -81,6 +86,8 @@ impl Config {
             profile: ClientProfile::default(),
             initial_status_text: String::new(),
             initial_x_status: None,
+            initial_away_message: String::new(),
+            initial_x_status_text: XStatusText::default(),
             roster_cache: None,
         }
     }
@@ -104,6 +111,27 @@ impl Config {
     #[must_use]
     pub const fn with_x_status(mut self, x_status: Option<XStatus>) -> Self {
         self.initial_x_status = x_status;
+        self
+    }
+
+    /// Sets the away message from sign-on on.
+    #[must_use]
+    pub fn with_away_message(mut self, text: impl Into<String>) -> Self {
+        self.initial_away_message = text.into();
+        self
+    }
+
+    /// Sets the x-status title and description from sign-on on.
+    #[must_use]
+    pub fn with_x_status_text(
+        mut self,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        self.initial_x_status_text = XStatusText {
+            title: title.into(),
+            description: description.into(),
+        };
         self
     }
 

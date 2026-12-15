@@ -104,6 +104,9 @@ $client = Client::connect($host, $port, $uin, $password, [
     'client_profile' => 'jimm',          // which client to present as: a key from Client::clientProfiles()
     'status_text' => 'at the sea',       // status text right after sign-on
     'x_status' => 10,                    // mood 0–35, see Client::xStatuses()
+    'x_status_title' => 'Listening',     // x-status title and description, for clients that ask
+    'x_status_description' => 'Kino',
+    'away_message' => 'Back at five',    // given to those who ask while away
     'roster_cache' => $cache,            // $client->rosterCache() from an earlier run
 ]);
 ```
@@ -145,6 +148,7 @@ Each event is an array with a `type` key:
 | `presence_changed` | `uin`, `presence` | a contact changed status |
 | `message` | `sender`, `text`, `kind`, `sent_at`, `offline` | a message arrived |
 | `message_acked` | `to` | the server accepted our message |
+| `status_requested` | `uin`, `what` | another client read our `away_message` or `x_status` text; the SDK answered it |
 | `typing` | `uin`, `state` | a contact is typing: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | someone asks us for authorization |
 | `authorization_replied` | `uin`, `granted`, `reason` | the answer to our request |
@@ -226,6 +230,10 @@ A UIN is always an integer.
 | `setIdle(int $seconds)` | report idle time; `0` clears it |
 | `setStatusText(string $text)` | status text up to 251 bytes of UTF-8; `''` clears it |
 | `setXStatus(?int $id)` | mood 0–35; `null` clears it |
+| `setXStatusText(string $title, string $description)` | x-status title (up to 128 bytes) and description (up to 1024), given to clients that ask while a mood is set |
+| `setAwayMessage(string $text)` | away message up to 1024 bytes, given while away, N/A, occupied or DND; `''` clears it |
+| `fetchAwayMessage(int $uin): ?string` | a contact's away message: from the server, then from their client; `null` if none or no answer in 5 s |
+| `fetchXStatusText(int $uin): ?array` | a contact's `title` and `description`, asked from their client; `null` if none or no answer in 5 s |
 | `rosterCache(): string` | the contact list as bytes for the `roster_cache` option |
 | `Client::clientProfiles(): array` | client presets: `key`, `name` (no connection needed) |
 | `Client::xStatuses(): array` | every mood: `id`, `label` (no connection needed) |

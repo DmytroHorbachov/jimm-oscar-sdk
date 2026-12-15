@@ -84,6 +84,9 @@ $bob = Client::connect($host, $port, '100002', 'pw100002', [
     'client_profile' => 'icq_6',
     'status_text' => 'из PHP',
     'x_status' => 5,
+    'away_message' => 'отошёл из PHP',
+    'x_status_title' => 'Думаю',
+    'x_status_description' => 'о PHP',
 ]);
 check($alice->uin() === 100001 && $bob->uin() === 100002, 'both accounts signed on');
 
@@ -93,6 +96,12 @@ check($connected !== null && $connected['status'] === 'away', 'connected event w
 $roster = $alice->roster();
 check(isset($roster['groups'], $roster['contacts'], $roster['privacy_mode']), 'roster shape');
 check(str_starts_with($alice->rosterCache(), 'JRC1'), 'roster cache');
+check($alice->fetchAwayMessage(100002) === 'отошёл из PHP', 'away message');
+check($alice->fetchXStatusText(100002) == ['title' => 'Думаю', 'description' => 'о PHP'], 'x-status text');
+$read = waitFor($bob, fn ($e) => $e['type'] === 'status_requested');
+check($read !== null && $read['what'] === 'x_status' && $read['uin'] === 100001, 'status requested event');
+$bob->setAwayMessage('');
+check($alice->fetchAwayMessage(100002) === null, 'away message cleared');
 $bob->setStatusText('снова из PHP');
 $bob->setXStatus(null);
 throws(InvalidArgumentException::class, fn () => $bob->setXStatus(36), 'x-status 36');

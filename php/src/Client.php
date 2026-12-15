@@ -54,9 +54,14 @@ final class Client
      *     client_profile?: string,
      *     status_text?: string,
      *     x_status?: int,
+     *     away_message?: string,
+     *     x_status_title?: string,
+     *     x_status_description?: string,
      *     roster_cache?: string,
      * } $options client_profile is a key from clientProfiles(), e.g.
      *     'qip_2005' (default: Jimm); x_status is a mood id, 0 to 35;
+     *     away_message is given to those who ask while away; x_status_title
+     *     and x_status_description to clients that ask while a mood is set;
      *     roster_cache is what rosterCache() returned in an earlier run: if
      *     the contact list has not changed since, it is not downloaded again
      */
@@ -188,6 +193,45 @@ final class Client
     public function setXStatus(?int $id): void
     {
         $this->call('set_x_status', ['id' => $id]);
+    }
+
+    /**
+     * Sets the text others get when they ask while the user is away, not
+     * available, occupied or in do-not-disturb mode; '' clears it. At most
+     * 1024 bytes of UTF-8.
+     */
+    public function setAwayMessage(string $text): void
+    {
+        $this->call('set_away_message', ['text' => $text]);
+    }
+
+    /**
+     * Sets the x-status title (at most 128 bytes) and description (at most
+     * 1024 bytes) given to clients that ask while an x-status is set.
+     */
+    public function setXStatusText(string $title, string $description): void
+    {
+        $this->call('set_x_status_text', ['title' => $title, 'description' => $description]);
+    }
+
+    /**
+     * Asks for a contact's away message: from the server, then from the
+     * contact's client. Null if there is none or no answer came.
+     */
+    public function fetchAwayMessage(int $uin): ?string
+    {
+        return $this->call('fetch_away_message', ['uin' => $uin]);
+    }
+
+    /**
+     * Asks a contact's client for its x-status text.
+     *
+     * @return array{title: string, description: string}|null null if there
+     *     is none or no answer came within a few seconds
+     */
+    public function fetchXStatusText(int $uin): ?array
+    {
+        return $this->call('fetch_x_status_text', ['uin' => $uin]);
     }
 
     /** The contact list as bytes to keep for the next run; see the roster_cache option. */

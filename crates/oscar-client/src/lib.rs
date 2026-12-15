@@ -44,7 +44,10 @@ mod login;
 mod session;
 mod transport;
 
-pub use client::{AddContactOutcome, Client, MAX_MESSAGE_BYTES, MAX_STATUS_TEXT_BYTES};
+pub use client::{
+    AddContactOutcome, Client, MAX_AWAY_MESSAGE_BYTES, MAX_MESSAGE_BYTES, MAX_STATUS_TEXT_BYTES,
+    MAX_X_STATUS_DESCRIPTION_BYTES, MAX_X_STATUS_TITLE_BYTES,
+};
 pub use config::{Config, Credentials, ReconnectPolicy};
 pub use domain::{
     AvatarId, BasicInfo, Contact, FullProfile, Group, InvalidUin, ListKind, Message, MessageKind,
@@ -52,7 +55,8 @@ pub use domain::{
     WorkInfo,
 };
 pub use error::{Error, Result};
-pub use event::{DisconnectReason, EVENT_QUEUE_LIMIT, Event, Events, TypingState};
+pub use event::{DisconnectReason, EVENT_QUEUE_LIMIT, Event, Events, StatusRequest, TypingState};
 pub use oscar_proto::identity::{ClientInfo, ClientProfile, DcInfo, KnownClient, XStatus};
 pub use oscar_proto::messages::auth::{ClientIdentity, LoginFailureCode};
+pub use oscar_proto::messages::relay::XStatusText;
 pub use oscar_proto::{LegacyCharset, Status};

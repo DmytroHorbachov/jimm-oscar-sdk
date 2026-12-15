@@ -11,13 +11,14 @@ pub mod icbm;
 pub mod icq;
 pub mod locate;
 pub mod oservice;
+pub mod relay;
 pub mod user_info;
 
 use crate::buf::{Reader, Writer};
 use crate::charset::LegacyCharset;
 use crate::consts::{
     bart as bart_c, bucp, buddy, family, feedbag as fb, icbm as icbm_c, icq as icq_c,
-    oservice as os,
+    locate as loc, oservice as os,
 };
 use crate::error::Result;
 use crate::snac::Header;
@@ -102,6 +103,8 @@ pub enum Incoming {
     Motd,
     /// `0x01/0x21`: own icon or status text changed.
     SelfBart(Vec<bart::BartId>),
+    /// `0x02/0x06`: information about another user.
+    UserInfo(locate::UserInfoReply),
     /// `0x03/0x0B`: buddy online or changed.
     BuddyArrived(user_info::UserInfo),
     /// `0x03/0x0C`: buddy offline.
@@ -190,6 +193,9 @@ pub fn decode(header: &Header, body: &[u8], legacy: LegacyCharset) -> Result<Inc
         (family::OSERVICE, os::MOTD) => I::Motd,
         (family::OSERVICE, os::BART_REPLY) => I::SelfBart(bart::BartId::decode_all(&mut r)?),
 
+        (family::LOCATE, loc::USER_INFO_REPLY) => {
+            I::UserInfo(locate::UserInfoReply::decode(&mut r)?)
+        }
         (family::BUDDY, buddy::ARRIVED) => I::BuddyArrived(user_info::UserInfo::decode(&mut r)?),
         (family::BUDDY, buddy::DEPARTED) => I::BuddyDeparted(user_info::UserInfo::decode(&mut r)?),
 

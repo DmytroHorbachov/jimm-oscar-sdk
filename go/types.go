@@ -68,10 +68,22 @@ type Options struct {
 	StatusText string `json:"status_text,omitempty"`
 	// XStatus is the mood id (0 to 35) shown from sign-on on; nil for none.
 	XStatus *int `json:"x_status,omitempty"`
+	// AwayMessage is given to those who ask while the user is away.
+	AwayMessage string `json:"away_message,omitempty"`
+	// XStatusTitle and XStatusDescription are given to clients that ask
+	// while an x-status is set.
+	XStatusTitle       string `json:"x_status_title,omitempty"`
+	XStatusDescription string `json:"x_status_description,omitempty"`
 	// RosterCache is what Client.RosterCache returned in an earlier run.
 	// If the contact list has not changed since, sign-on does not download
 	// it again.
 	RosterCache []byte `json:"roster_cache,omitempty"`
+}
+
+// XStatusText is a contact's x-status title and description.
+type XStatusText struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
 }
 
 // Int returns a pointer to i, for Options.XStatus.
@@ -156,6 +168,7 @@ const (
 	EventPresenceChanged        = "presence_changed"
 	EventMessage                = "message"
 	EventMessageAcked           = "message_acked"
+	EventStatusRequested        = "status_requested"
 	EventTyping                 = "typing"
 	EventAuthorizationRequested = "authorization_requested"
 	EventAuthorizationReplied   = "authorization_replied"
@@ -185,6 +198,9 @@ type Event struct {
 
 	// message_acked
 	To uint32 `json:"to"`
+
+	// status_requested (UIN is who asked): "away_message" or "x_status"
+	What string `json:"what"`
 
 	// typing
 	State TypingState `json:"state"`

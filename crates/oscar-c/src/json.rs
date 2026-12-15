@@ -566,6 +566,12 @@ pub enum Event {
     MessageAcked {
         to: u32,
     },
+    /// Another client read this user's away message or x-status text.
+    StatusRequested {
+        uin: u32,
+        /// `away_message` or `x_status`.
+        what: &'static str,
+    },
     Typing {
         uin: u32,
         state: TypingState,
@@ -632,6 +638,14 @@ impl Event {
                 offline: m.offline,
             },
             E::MessageAcked { to } => Self::MessageAcked { to: to.get() },
+            E::StatusRequested { uin, what } => Self::StatusRequested {
+                uin: uin.get(),
+                what: match what {
+                    sdk::StatusRequest::XStatus => "x_status",
+                    // `AwayMessage` and kinds added later
+                    _ => "away_message",
+                },
+            },
             E::Typing { uin, state } => Self::Typing {
                 uin: uin.get(),
                 state: state.into(),

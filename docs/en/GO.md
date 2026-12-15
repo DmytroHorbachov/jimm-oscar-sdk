@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0
 ```
 
 The library is looked for in this order:
@@ -83,6 +83,8 @@ loaded, `Load` with another path returns `ErrInvalidArgument`.
 | `ClientProfile` | Jimm | which client to present as: a `Key` from `jimmoscar.ClientProfiles()`, e.g. `qip_2005` |
 | `StatusText` | empty | status text after sign-on |
 | `XStatus` | none | mood id 0–35 after sign-on; set with `jimmoscar.Int(10)`; list: `jimmoscar.XStatuses()` |
+| `XStatusTitle`, `XStatusDescription` | empty | x-status title and description, for clients that ask |
+| `AwayMessage` | empty | given to those who ask while away |
 | `RosterCache` | none | `Client.RosterCache()` from an earlier run: an unchanged contact list is not downloaded again |
 
 Use TLS outside a test setup: without it a recorded login can be cracked
@@ -107,6 +109,8 @@ one of the `Event*` constants. The fields per type are the same as in
 | `UIN() uint32` | own UIN |
 | `SetStatus(Status)`, `SetIdle(seconds)` | presence |
 | `SetStatusText(text)`, `SetXStatus(id *int)` | status text (up to 251 bytes) and mood; `""` and `nil` clear them |
+| `SetXStatusText(title, description)`, `SetAwayMessage(text)` | x-status text and away message, see [PHP.md](PHP.md#methods) |
+| `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | a contact's away message and x-status text; `nil` if none or no answer in 5 s. Event `EventStatusRequested` (`UIN`, `What`) tells who read yours |
 | `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
 | `SetTyping(to, TypingState)` | "typing…" |

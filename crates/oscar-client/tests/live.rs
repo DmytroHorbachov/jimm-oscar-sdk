@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use oscar_client::{
     AddContactOutcome, BasicInfo, Client, Config, Credentials, Error, Event, Events, ListKind,
-    LoginFailureCode, MAX_STATUS_TEXT_BYTES, MessageKind, MoreInfo, Presence, PrivacyMode,
-    ReconnectPolicy, Roster, SearchQuery, Status, TypingState, Uin, WorkInfo, XStatus,
+    LoginFailureCode, MAX_AWAY_MESSAGE_BYTES, MAX_STATUS_TEXT_BYTES, MAX_X_STATUS_TITLE_BYTES,
+    MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy, Roster, SearchQuery, Status,
+    StatusRequest, TypingState, Uin, WorkInfo, XStatus,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -612,6 +613,71 @@ async fn extra_cases() {
             .await,
         Err(Error::InvalidArgument(_))
     ));
+    // x-status title and description: asked from bob's client, answered by it
+    bob.set_x_status_text("Слушаю", "Кино — «Группа крови» & <рок>")
+        .await
+        .expect("x-status text");
+    let text = carol
+        .fetch_x_status_text(bob_uin)
+        .await
+        .expect("fetch x-status text")
+        .expect("bob answers");
+    assert_eq!(text.title, "Слушаю");
+    assert_eq!(text.description, "Кино — «Группа крови» & <рок>");
+    wait_for(&mut bob_events, "carol read the x-status", |e| match e {
+        Event::StatusRequested {
+            uin,
+            what: StatusRequest::XStatus,
+        } if uin == carol_uin => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(
+        bob.set_x_status_text("x".repeat(MAX_X_STATUS_TITLE_BYTES + 1), "")
+            .await,
+        Err(Error::InvalidArgument(_))
+    ));
+
+    // away message: kept by the server only while bob is away
+    bob.set_away_message("ушёл за хлебом 🍞")
+        .await
+        .expect("away message");
+    assert_eq!(
+        carol.fetch_away_message(bob_uin).await.expect("fetch"),
+        None
+    );
+    bob.set_status(Status::Away).await.expect("away");
+    wait_for(&mut carol_events, "bob away", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.status == Status::Away => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        carol.fetch_away_message(bob_uin).await.expect("fetch"),
+        Some("ушёл за хлебом 🍞".to_owned())
+    );
+    bob.set_status(Status::Online).await.expect("online");
+    wait_for(&mut carol_events, "bob back online", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.status == Status::Online => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        carol.fetch_away_message(bob_uin).await.expect("fetch"),
+        None
+    );
+    assert!(matches!(
+        bob.set_away_message("x".repeat(MAX_AWAY_MESSAGE_BYTES + 1))
+            .await,
+        Err(Error::InvalidArgument(_))
+    ));
+
     bob.set_x_status(None).await.expect("clear x-status");
     bob.set_status_text("").await.expect("clear status text");
     wait_for(&mut carol_events, "bob's status cleared", |e| match e {

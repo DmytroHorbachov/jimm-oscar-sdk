@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.4.0
+      ref: v0.5.0
 ```
 
 На Android нужно разрешение `INTERNET`, его добавляет манифест плагина.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.4.0
+      ref: v0.5.0
 ```
 
 и укажите путь к `libjimm_oscar_c` (из релиза на GitHub или из `php/lib/`):
@@ -82,7 +82,7 @@ await client.close();
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
 autoReconnect:, requestTimeout:, fetchOfflineMessages:,
 allowPasswordChangeWithoutTls:, clientProfile:, statusText:, xStatus:,
-rosterCache:)`; `null` оставляет значение библиотеки по умолчанию (см.
+xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` оставляет значение библиотеки по умолчанию (см.
 [GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
 `clientProfile` — `key` из `JimmOscar.clientProfiles()`, `xStatus` — номер
 0–35 из `JimmOscar.xStatuses()`, `rosterCache` — то, что вернул
@@ -106,7 +106,9 @@ rosterCache:)`; `null` оставляет значение библиотеки 
 `setAuthRequired`, `searchByUin`, `searchByEmail`, `searchByName`,
 `profile`, `updateBasicInfo`, `updateMoreInfo`, `updateWorkInfo`,
 `updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`,
-`setStatusText`, `setXStatus`, `rosterCache`, `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
+`setStatusText`, `setXStatus`, `setXStatusText`, `setAwayMessage`,
+`fetchAwayMessage` (`String?`), `fetchXStatusText` (Map или null),
+`rosterCache`, `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
 
 ## Ошибки
 

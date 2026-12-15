@@ -77,6 +77,8 @@ func TestLive(t *testing.T) {
 		ClientProfile: "qip_2005",
 		StatusText:    "из Go",
 		XStatus:       Int(5),
+		AwayMessage:   "отошёл из Go",
+		XStatusTitle:  "Думаю",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +112,18 @@ func TestLive(t *testing.T) {
 	}
 	if cache, err := alice.RosterCache(); err != nil || len(cache) < 12 || string(cache[:4]) != "JRC1" {
 		t.Fatalf("roster cache %q: %v", cache, err)
+	}
+	if away, err := alice.FetchAwayMessage(100002); err != nil || away == nil || *away != "отошёл из Go" {
+		t.Fatalf("away message %v: %v", away, err)
+	}
+	if err := bob.SetXStatusText("Думаю", "о Go & Rust"); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := alice.FetchXStatusText(100002); err != nil || x == nil || x.Title != "Думаю" || x.Description != "о Go & Rust" {
+		t.Fatalf("x-status text %+v: %v", x, err)
+	}
+	if ev := waitFor(bob, func(e Event) bool { return e.Type == EventStatusRequested && e.What == "x_status" }); ev == nil || ev.UIN != 100001 {
+		t.Fatalf("status requested: %+v", ev)
 	}
 	if err := bob.SetStatusText("снова из Go"); err != nil {
 		t.Fatal(err)

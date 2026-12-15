@@ -116,6 +116,12 @@ struct ConnectOptions {
     #[serde(default)]
     status_text: String,
     x_status: Option<u8>,
+    #[serde(default)]
+    away_message: String,
+    #[serde(default)]
+    x_status_title: String,
+    #[serde(default)]
+    x_status_description: String,
     /// Base64 of `roster_cache` from an earlier run.
     roster_cache: Option<String>,
 }
@@ -152,7 +158,9 @@ pub fn connect(options: &str) -> Result<Value> {
     }
     config = config
         .with_status_text(o.status_text)
-        .with_x_status(o.x_status.map(x_status).transpose()?);
+        .with_x_status(o.x_status.map(x_status).transpose()?)
+        .with_away_message(o.away_message)
+        .with_x_status_text(o.x_status_title, o.x_status_description);
     if let Some(cache) = o.roster_cache {
         config = config.with_roster_cache(&json::decode_bytes(&cache)?);
     }
@@ -255,6 +263,14 @@ struct StatusArgs {
 #[derive(Deserialize)]
 struct StatusTextArgs {
     text: String,
+}
+
+#[derive(Deserialize)]
+struct XStatusTextArgs {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
 }
 
 #[derive(Deserialize)]
@@ -440,6 +456,27 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
             let a: XStatusArgs = parse(args)?;
             c.set_x_status(a.id.map(x_status).transpose()?).await?;
             done
+        }
+        "set_away_message" => {
+            let a: StatusTextArgs = parse(args)?;
+            c.set_away_message(a.text).await?;
+            done
+        }
+        "set_x_status_text" => {
+            let a: XStatusTextArgs = parse(args)?;
+            c.set_x_status_text(a.title, a.description).await?;
+            done
+        }
+        "fetch_away_message" => {
+            let a: UinArg = parse(args)?;
+            json!(c.fetch_away_message(uin(a.uin)?).await?)
+        }
+        "fetch_x_status_text" => {
+            let a: UinArg = parse(args)?;
+            match c.fetch_x_status_text(uin(a.uin)?).await? {
+                Some(t) => json!({"title": t.title, "description": t.description}),
+                None => Value::Null,
+            }
         }
         "set_idle" => {
             let a: IdleArgs = parse(args)?;

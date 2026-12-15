@@ -85,6 +85,19 @@ public final class Options {
         return this;
     }
 
+    /** Away message from sign-on on, given to those who ask while away. */
+    public Options awayMessage(String text) {
+        values.put("away_message", text);
+        return this;
+    }
+
+    /** X-status title and description from sign-on on. */
+    public Options xStatusText(String title, String description) {
+        values.put("x_status_title", title);
+        values.put("x_status_description", description);
+        return this;
+    }
+
     /**
      * What {@link JimmClient#rosterCache()} returned in an earlier run. If
      * the contact list has not changed since, sign-on does not download it

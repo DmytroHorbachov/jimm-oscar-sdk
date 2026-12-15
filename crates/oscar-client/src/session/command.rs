@@ -7,6 +7,7 @@ use oscar_proto::messages::bart::{BartId, DownloadQuery};
 use oscar_proto::messages::icbm::SendMessage;
 use oscar_proto::messages::icq;
 use oscar_proto::messages::locate::SetCapabilities;
+use oscar_proto::messages::relay::{XStatusText, away_request_kind};
 use tokio::sync::oneshot;
 
 use crate::config::Config;
@@ -19,6 +20,8 @@ pub(crate) struct Appearance {
     pub(crate) status: Status,
     pub(crate) status_text: String,
     pub(crate) x_status: Option<XStatus>,
+    pub(crate) away_message: String,
+    pub(crate) x_status_text: XStatusText,
 }
 
 impl Appearance {
@@ -27,13 +30,26 @@ impl Appearance {
             status: config.initial_status,
             status_text: config.initial_status_text.clone(),
             x_status: config.initial_x_status,
+            away_message: config.initial_away_message.clone(),
+            x_status_text: config.initial_x_status_text.clone(),
+        }
+    }
+
+    /// The away message the server should hold: only while away, because
+    /// the server marks a user with one as unavailable.
+    pub(crate) fn published_away_message(&self) -> &str {
+        if away_request_kind(self.status).is_some() {
+            &self.away_message
+        } else {
+            ""
         }
     }
 
     /// Capabilities to announce: UTF-8 (without it the server downgrades
-    /// incoming text), the profile's, and the mood.
+    /// incoming text), server relay and Xtraz (so that other clients ask for
+    /// the away message and x-status text), the profile's, and the mood.
     pub(crate) fn capabilities(&self, profile: &ClientProfile) -> SetCapabilities {
-        let mut capabilities = vec![caps::UTF8_MESSAGES];
+        let mut capabilities = vec![caps::UTF8_MESSAGES, caps::SERVER_RELAY, caps::XTRAZ];
         for c in profile
             .capabilities
             .iter()
@@ -111,6 +127,10 @@ pub(crate) enum Command {
     SetStatus(Status, Reply<()>),
     SetStatusText(String, Reply<()>),
     SetXStatus(Option<XStatus>, Reply<()>),
+    SetAwayMessage(String, Reply<()>),
+    SetXStatusText(XStatusText, Reply<()>),
+    FetchAwayMessage(Uin, Reply<Option<String>>),
+    FetchXStatusText(Uin, Reply<Option<XStatusText>>),
     Feedbag(FeedbagOp, Reply<FeedbagOutcome>),
     Icq(Box<icq::Request>, Reply<Vec<icq::ReplyKind>>),
     BartUpload {
@@ -133,7 +153,11 @@ impl Command {
             | Self::SendMessage(_, r)
             | Self::SetStatus(_, r)
             | Self::SetStatusText(_, r)
-            | Self::SetXStatus(_, r) => r.is_closed(),
+            | Self::SetXStatus(_, r)
+            | Self::SetAwayMessage(_, r)
+            | Self::SetXStatusText(_, r) => r.is_closed(),
+            Self::FetchAwayMessage(_, r) => r.is_closed(),
+            Self::FetchXStatusText(_, r) => r.is_closed(),
             Self::Feedbag(_, r) => r.is_closed(),
             Self::Icq(_, r) => r.is_closed(),
             Self::BartUpload { reply, .. } => reply.is_closed(),
@@ -151,9 +175,13 @@ impl Command {
             | Self::SetStatus(_, r)
             | Self::SetStatusText(_, r)
             | Self::SetXStatus(_, r)
+            | Self::SetAwayMessage(_, r)
+            | Self::SetXStatusText(_, r)
             | Self::Disconnect(r) => {
                 let _ = r.send(Err(error()));
             }
+            Self::FetchAwayMessage(_, r) => drop(r.send(Err(error()))),
+            Self::FetchXStatusText(_, r) => drop(r.send(Err(error()))),
             Self::Feedbag(_, r) => drop(r.send(Err(error()))),
             Self::Icq(_, r) => drop(r.send(Err(error()))),
             Self::BartUpload { reply, .. } => drop(reply.send(Err(error()))),

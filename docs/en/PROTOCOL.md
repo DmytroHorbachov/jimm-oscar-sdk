@@ -170,3 +170,41 @@ connection; no separate service is needed. Upload is `0x10/0x02`, download
   `0x19`) and by the fingerprints in direct-connection info (TLV `0x0C`:
   protocol version at bytes 9–10, three u32 at bytes 23, 27 and 31). The SDK
   sends its preset's DC info in `0x01/0x1E` at sign-on.
+
+## Away message and x-status text
+
+- **Away message on the server.** It is set by Locate `0x02/0x04` with TLV
+  `0x03` (MIME type) and TLV `0x04` (text). A non-empty text also sets the
+  "unavailable" user flag, which AIM clients show as away, so the SDK keeps
+  it on the server only while the status is away-like.
+- **Reading it from the server.** `0x02/0x15` with flag `0x02` asks for it,
+  and the answer is `0x02/0x06`: user info plus TLV `0x04`. The server sends
+  the text only if the user is away. If the user is offline, it returns a
+  Locate error.
+- **Old ICQ clients keep the away message to themselves.** They answer on
+  channel 2:
+  - The request is `0x04/0x06`. Its rendezvous carries the server-relay
+    capability `09461349-…`. TLV `0x2711` holds two little-endian headers
+    (27 and 14 bytes, ending with a sequence number), then message type
+    `0xE8`–`0xEC` for the status asked about, flags `0x03`, status,
+    priority and an empty NUL-terminated text.
+  - The answer is a client error `0x04/0x0B` with code `0x0003`. Its data
+    repeats that layout with the text.
+  - Jimm and Miranda send it in cp1251. The SDK answers in the legacy
+    charset when the text fits it, otherwise in UTF-8.
+- **X-status title and description (Xtraz).** They travel the same way,
+  with message type `0x1A` (plugin).
+  - The plugin data names the Xtraz script plugin `3B60B3EF-…` and the
+    function "Script Plug-in: Remote Notification Arrive".
+  - Then comes XML. A request is `<N>…</N>`. An answer is `<NR><RES>…</RES></NR>`
+    with `<title>` and `<desc>`.
+  - Every level is escaped again: the title is escaped twice.
+- **jimmapp's short form of Xtraz.** The rendezvous capability is the plugin
+  GUID itself, and TLV `0x2711` holds only the escaped XML. The answer is a
+  new `0x04/0x06` message in the same form. The SDK reads both forms and
+  answers in the form it was asked in.
+- **Text through the server relay.** Old clients may also send ordinary text
+  over channel 2 (message type `0x01`) when they want a delivery receipt.
+  The SDK delivers it as a message and answers with the receipt.
+- **What the SDK announces.** It sends the server-relay and Xtraz
+  (`1A093C6C-…`) capabilities, so these clients know they can ask.

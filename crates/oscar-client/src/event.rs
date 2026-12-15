@@ -8,6 +8,16 @@ use tokio::sync::Notify;
 
 use crate::domain::{Message, Presence, Roster, Uin};
 
+/// What another client asked for, see [`Event::StatusRequested`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StatusRequest {
+    /// The away message.
+    AwayMessage,
+    /// The x-status title and description.
+    XStatus,
+}
+
 /// Something that happened. Read them with [`Events::recv`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -32,6 +42,14 @@ pub enum Event {
     },
     /// A message arrived.
     MessageReceived(Message),
+    /// Another client asked for this user's away message or x-status text
+    /// (the SDK answers by itself). Clients show it as "read your status".
+    StatusRequested {
+        /// Who asked.
+        uin: Uin,
+        /// What.
+        what: StatusRequest,
+    },
     /// A message this client sent was delivered to the server.
     MessageAcked {
         /// Recipient.

@@ -15,13 +15,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use oscar_proto::consts::{feedbag as fb, icbm};
 use oscar_proto::flap::{Channel, Frame};
+use oscar_proto::identity::caps;
 use oscar_proto::messages::bart::{BartId, UploadQuery};
 use oscar_proto::messages::feedbag::{
     self as fbm, Delete, EndCluster, Insert, StartCluster, Update,
 };
-use oscar_proto::messages::icbm::{Content, IncomingMessage};
+use oscar_proto::messages::icbm::{ClientError, Content, IncomingMessage};
 use oscar_proto::messages::icq::{self, OfflineMessage, ReplyKind};
+use oscar_proto::messages::locate::{AwayMessageQuery, SetAwayMessage, UserInfoReply};
 use oscar_proto::messages::oservice::{RateChange, SetStatus, SetStatusText};
+use oscar_proto::messages::relay::{self, XStatusText};
 use oscar_proto::messages::{Incoming, decode};
 use oscar_proto::{buf::Reader, tlv::TlvList};
 use tokio::io::{ReadHalf, WriteHalf};
@@ -33,7 +36,7 @@ use super::command::{Appearance, Command, FeedbagOp, FeedbagOutcome, Reply};
 use crate::config::Config;
 use crate::domain::{FeedbagChange, Message, MessageKind, Presence, Roster, Uin};
 use crate::error::{Error, Result};
-use crate::event::{DisconnectReason, Event, EventSender};
+use crate::event::{DisconnectReason, Event, EventSender, StatusRequest};
 use crate::login::Established;
 use crate::transport::{BoxStream, FrameReader, FrameWriter, RawSnac, TOO_LARGE};
 
@@ -59,8 +62,59 @@ enum Pending {
     OfflineFetch,
     BartUpload(Reply<BartId>),
     BartDownload(Reply<Vec<u8>>),
+    AwayMessage {
+        uin: Uin,
+        reply: Reply<Option<String>>,
+    },
     Resync,
 }
+
+/// A question to another client, answered by that client (or never).
+struct PeerQuery {
+    cookie: u64,
+    request_id: u32,
+    uin: Uin,
+    deadline: Instant,
+    reply: PeerReply,
+}
+
+enum PeerReply {
+    AwayMessage(Reply<Option<String>>),
+    XStatusText(Reply<Option<XStatusText>>),
+}
+
+impl PeerReply {
+    /// No answer, or one that says nothing.
+    fn nothing(self) {
+        match self {
+            Self::AwayMessage(r) => drop(r.send(Ok(None))),
+            Self::XStatusText(r) => drop(r.send(Ok(None))),
+        }
+    }
+
+    fn fail(self, error: Error) {
+        match self {
+            Self::AwayMessage(r) => drop(r.send(Err(error))),
+            Self::XStatusText(r) => drop(r.send(Err(error))),
+        }
+    }
+
+    fn answer(self, answer: relay::Reply) {
+        match (self, answer) {
+            (Self::AwayMessage(r), relay::Reply::AwayMessage(text)) => {
+                drop(r.send(Ok(non_empty(text))));
+            }
+            (Self::XStatusText(r), relay::Reply::XStatus(text)) => {
+                let empty = text.title.is_empty() && text.description.is_empty();
+                drop(r.send(Ok((!empty).then_some(text))));
+            }
+            (other, _) => other.nothing(),
+        }
+    }
+}
+
+/// How long to wait for another client to answer. Many never do.
+const PEER_WAIT: Duration = Duration::from_secs(5);
 
 struct Tracked {
     pending: Pending,
@@ -92,6 +146,8 @@ pub(crate) struct Session {
     stash: Vec<RawSnac>,
     next_request_id: u32,
     icq_seq: u16,
+    relay_seq: u16,
+    peer_queries: Vec<PeerQuery>,
 }
 
 impl Drop for Session {
@@ -130,6 +186,8 @@ impl Session {
             stash,
             next_request_id: 0x0001_0000,
             icq_seq: 1,
+            relay_seq: 0xFFFF,
+            peer_queries: Vec::new(),
         }
     }
 
@@ -183,7 +241,11 @@ impl Session {
         let mut keepalive = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
 
         loop {
+            let peer_deadline = self.peer_queries.iter().map(|q| q.deadline).min();
+            let peer_timer =
+                tokio::time::sleep_until(peer_deadline.unwrap_or_else(Instant::now).into());
             tokio::select! {
+                () = peer_timer, if peer_deadline.is_some() => self.expire_peer_queries(),
                 frame = self.frames.recv() => match frame {
                     Some(Ok(Some(frame))) => {
                         if let Err(reason) = self.on_frame(frame).await {
@@ -261,7 +323,9 @@ impl Session {
                     self.emit(Event::MessageAcked { to });
                 }
             }
-            Incoming::Message(message) => self.on_message(message),
+            Incoming::Message(message) => self.on_message(message).await?,
+            Incoming::ClientError(e) => self.on_client_error(&e),
+            Incoming::UserInfo(info) => self.on_user_info(request_id, info).await?,
             Incoming::Typing(t) => {
                 if let Ok(uin) = t.screen_name.parse() {
                     self.emit(Event::Typing {
@@ -364,8 +428,18 @@ impl Session {
             self.resync().await?;
             return self.pump_feedbag().await;
         }
+        if let Some(at) = self
+            .peer_queries
+            .iter()
+            .position(|q| q.request_id == request_id)
+        {
+            // the other user is offline or blocks this one
+            self.peer_queries.swap_remove(at).reply.nothing();
+            return Ok(());
+        }
         let error = || Error::Server { family, code };
         match self.take_pending(request_id) {
+            Some(Pending::AwayMessage { reply, .. }) => drop(reply.send(Ok(None))),
             Some(Pending::MessageAck { reply, .. }) => drop(reply.send(Err(error()))),
             Some(Pending::Icq { reply, .. }) => drop(reply.send(Err(error()))),
             Some(Pending::BartUpload(reply)) => drop(reply.send(Err(error()))),
@@ -375,9 +449,9 @@ impl Session {
         Ok(())
     }
 
-    fn on_message(&mut self, message: IncomingMessage) {
+    async fn on_message(&mut self, message: IncomingMessage) -> Result<()> {
         let Ok(from) = message.sender.screen_name.parse::<Uin>() else {
-            return;
+            return Ok(());
         };
         let sent_at = message
             .sent_at
@@ -401,12 +475,230 @@ impl Session {
             Content::Icq { kind, text } => {
                 match icq_message_event(from, kind, text, sent_at, sent_at.is_some()) {
                     Some(event) => event,
-                    None => return,
+                    None => return Ok(()),
                 }
             }
-            Content::Rendezvous { .. } | Content::Other { .. } => return,
+            Content::Rendezvous { data } => {
+                return self.on_relay(from, message.cookie, &data).await;
+            }
+            Content::Other { .. } => return Ok(()),
         };
         self.emit(event);
+        Ok(())
+    }
+
+    /// A message relayed from another client: text, or a question about
+    /// this user's away message or x-status.
+    async fn on_relay(&mut self, from: Uin, cookie: u64, data: &[u8]) -> Result<()> {
+        let legacy = self.config.legacy_charset;
+        let Some(incoming) = relay::decode_incoming(data, legacy) else {
+            return Ok(());
+        };
+        let ack = |seq, kind, answer| relay::Ack {
+            cookie,
+            to: from.to_string(),
+            seq,
+            kind,
+            status: self.appearance.status.code(),
+            answer,
+        };
+        match incoming {
+            relay::Incoming::Text { seq, text } => {
+                let receipt = ack(seq, relay::TYPE_PLAIN, relay::Answer::Received);
+                self.emit(Event::MessageReceived(Message {
+                    from,
+                    text,
+                    kind: MessageKind::Text,
+                    sent_at: None,
+                    offline: false,
+                }));
+                self.send_unanswered(&receipt).await?;
+            }
+            relay::Incoming::AwayRequest { seq, kind } => {
+                let text = legacy.encode(self.appearance.published_away_message());
+                let answer = ack(seq, kind, relay::Answer::AwayMessage(text));
+                self.emit(Event::StatusRequested {
+                    uin: from,
+                    what: StatusRequest::AwayMessage,
+                });
+                self.send_unanswered(&answer).await?;
+            }
+            relay::Incoming::XtrazQuery { seq } => {
+                self.emit(Event::StatusRequested {
+                    uin: from,
+                    what: StatusRequest::XStatus,
+                });
+                let Some(x_status) = self.appearance.x_status else {
+                    return Ok(());
+                };
+                let XStatusText { title, description } = self.appearance.x_status_text.clone();
+                let title = if title.is_empty() && description.is_empty() {
+                    x_status.label().to_owned()
+                } else {
+                    title
+                };
+                let index = x_status.id().saturating_add(1);
+                if let Some(seq) = seq {
+                    let answer = ack(
+                        seq,
+                        relay::TYPE_PLUGIN,
+                        relay::Answer::XStatus {
+                            uin: self.uin.to_string(),
+                            index,
+                            title,
+                            description,
+                        },
+                    );
+                    self.send_unanswered(&answer).await?;
+                } else {
+                    let reply = relay::ShortXtrazReply {
+                        cookie: rand::random(),
+                        to: from.to_string(),
+                        uin: self.uin.to_string(),
+                        index,
+                        title,
+                        description,
+                    };
+                    self.send_unanswered(&reply).await?;
+                }
+            }
+            relay::Incoming::XtrazReply(text) => {
+                let found = self
+                    .peer_queries
+                    .iter()
+                    .position(|q| q.uin == from && matches!(q.reply, PeerReply::XStatusText(_)));
+                if let Some(at) = found {
+                    let query = self.peer_queries.swap_remove(at);
+                    query.reply.answer(relay::Reply::XStatus(text));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An answer from another client, or its refusal of a message.
+    fn on_client_error(&mut self, e: &ClientError) {
+        let Some(at) = self.peer_queries.iter().position(|q| q.cookie == e.cookie) else {
+            return;
+        };
+        let query = self.peer_queries.swap_remove(at);
+        if e.code == relay::ACK_CODE {
+            let answer = relay::decode_reply(&e.data, self.config.legacy_charset);
+            query.reply.answer(answer);
+        } else {
+            query.reply.nothing();
+        }
+    }
+
+    /// The server's answer to an away message query. ICQ clients keep the
+    /// message to themselves, so if the server has none and the user is
+    /// away in a client that answers relayed questions, ask that client.
+    async fn on_user_info(&mut self, request_id: u32, info: UserInfoReply) -> Result<()> {
+        let Some(Pending::AwayMessage { uin, reply }) = self.take_pending(request_id) else {
+            return Ok(());
+        };
+        let legacy = self.config.legacy_charset;
+        if let Some(text) = info.away_message.and_then(|b| non_empty(legacy.decode(&b))) {
+            let _ = reply.send(Ok(Some(text)));
+            return Ok(());
+        }
+        let (status, _) = info.user.status();
+        let relays = info.user.capabilities().contains(&caps::SERVER_RELAY);
+        let Some(kind) = relay::away_request_kind(status).filter(|_| relays) else {
+            let _ = reply.send(Ok(None));
+            return Ok(());
+        };
+        let cookie = rand::random();
+        let request = relay::Request {
+            cookie,
+            to: uin.to_string(),
+            seq: self.next_relay_seq(),
+            status: self.appearance.status.code(),
+            payload: relay::Payload::AwayRequest(kind),
+        };
+        let id = self.request_id();
+        self.writer.send_snac(&request, id).await?;
+        self.peer_queries.push(PeerQuery {
+            cookie,
+            request_id: id,
+            uin,
+            deadline: Instant::now() + self.peer_wait(),
+            reply: PeerReply::AwayMessage(reply),
+        });
+        Ok(())
+    }
+
+    /// Sends a message nobody answers; there is nothing to track.
+    async fn send_unanswered<M: oscar_proto::messages::Outgoing>(
+        &mut self,
+        message: &M,
+    ) -> Result<()> {
+        let id = self.request_id();
+        match self.writer.send_snac(message, id).await {
+            // too large for a frame: skip it, the session goes on
+            Err(Error::InvalidArgument(TOO_LARGE)) => Ok(()),
+            other => other,
+        }
+    }
+
+    /// Stays below the caller's own timeout, so that it gets "no answer"
+    /// rather than a timeout error.
+    fn peer_wait(&self) -> Duration {
+        PEER_WAIT.min(self.config.request_timeout / 5 * 4)
+    }
+
+    fn expire_peer_queries(&mut self) {
+        let now = Instant::now();
+        let (expired, waiting) = core::mem::take(&mut self.peer_queries)
+            .into_iter()
+            .partition(|q| q.deadline <= now);
+        self.peer_queries = waiting;
+        for query in expired {
+            query.reply.nothing();
+        }
+    }
+
+    async fn fetch_away_message(&mut self, uin: Uin, reply: Reply<Option<String>>) -> Result<()> {
+        let id = self.request_id();
+        self.track(id, Pending::AwayMessage { uin, reply });
+        let query = AwayMessageQuery {
+            screen_name: uin.to_string(),
+        };
+        let sent = self.writer.send_snac(&query, id).await;
+        self.settle_send(id, sent)
+    }
+
+    async fn fetch_x_status_text(
+        &mut self,
+        uin: Uin,
+        reply: Reply<Option<XStatusText>>,
+    ) -> Result<()> {
+        let cookie = rand::random();
+        let query = relay::XtrazQuery {
+            cookie,
+            to: uin.to_string(),
+            from: self.uin.to_string(),
+            seq: self.next_relay_seq(),
+            status: self.appearance.status.code(),
+        };
+        let id = self.request_id();
+        self.writer.send_snac(&query, id).await?;
+        self.peer_queries.push(PeerQuery {
+            cookie,
+            request_id: id,
+            uin,
+            deadline: Instant::now() + self.peer_wait(),
+            reply: PeerReply::XStatusText(reply),
+        });
+        Ok(())
+    }
+
+    async fn publish_away_message(&mut self) -> Result<()> {
+        let message = SetAwayMessage {
+            text: self.appearance.published_away_message().to_owned(),
+        };
+        let id = self.request_id();
+        self.writer.send_snac(&message, id).await
     }
 
     async fn on_icq(&mut self, request_id: u32, kind: ReplyKind, more: bool) -> Result<()> {
@@ -485,6 +777,7 @@ impl Session {
 
     // ---- commands ---------------------------------------------------------
 
+    #[allow(clippy::too_many_lines, reason = "one arm per command")]
     async fn on_command(&mut self, command: Command) -> Result<()> {
         if command.is_abandoned() {
             // the caller timed out while the command waited in the queue;
@@ -525,9 +818,27 @@ impl Session {
                     dc_info: None,
                 };
                 self.writer.send_snac(&message, id).await?;
+                let before = self.appearance.published_away_message().to_owned();
                 self.appearance.status = status;
+                if self.appearance.published_away_message() != before {
+                    self.publish_away_message().await?;
+                }
                 let _ = reply.send(Ok(()));
             }
+            Command::SetAwayMessage(text, reply) => {
+                let before = self.appearance.published_away_message().to_owned();
+                self.appearance.away_message = text;
+                if self.appearance.published_away_message() != before {
+                    self.publish_away_message().await?;
+                }
+                let _ = reply.send(Ok(()));
+            }
+            Command::SetXStatusText(text, reply) => {
+                self.appearance.x_status_text = text;
+                let _ = reply.send(Ok(()));
+            }
+            Command::FetchAwayMessage(uin, reply) => self.fetch_away_message(uin, reply).await?,
+            Command::FetchXStatusText(uin, reply) => self.fetch_x_status_text(uin, reply).await?,
             Command::SetStatusText(text, reply) => {
                 let id = self.request_id();
                 let message = SetStatusText { text };
@@ -753,6 +1064,12 @@ impl Session {
         id
     }
 
+    fn next_relay_seq(&mut self) -> u16 {
+        let seq = self.relay_seq;
+        self.relay_seq = seq.wrapping_sub(1).max(1);
+        seq
+    }
+
     fn next_icq_seq(&mut self) -> u16 {
         let seq = self.icq_seq;
         self.icq_seq = seq.wrapping_add(1).max(1);
@@ -805,6 +1122,9 @@ impl Session {
         for (_, tracked) in self.pending.drain() {
             fail_pending(tracked.pending, || Error::NotConnected);
         }
+        for query in self.peer_queries.drain(..) {
+            query.reply.fail(Error::NotConnected);
+        }
         if let Some(job) = self.feedbag_in_flight.take() {
             let _ = job.reply.send(Err(Error::NotConnected));
         }
@@ -826,8 +1146,13 @@ fn fail_pending(pending: Pending, error: impl Fn() -> Error) {
         Pending::Icq { reply, .. } => drop(reply.send(Err(error()))),
         Pending::BartUpload(reply) => drop(reply.send(Err(error()))),
         Pending::BartDownload(reply) => drop(reply.send(Err(error()))),
+        Pending::AwayMessage { reply, .. } => drop(reply.send(Err(error()))),
         Pending::OfflineFetch | Pending::Resync => {}
     }
+}
+
+fn non_empty(text: String) -> Option<String> {
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// How long [`Session::sign_off`] waits for the server to close.

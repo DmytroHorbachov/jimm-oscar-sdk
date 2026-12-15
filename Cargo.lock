@@ -500,7 +500,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oscar-c"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "base64",
  "oscar-client",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "oscar-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "oscar-proto",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "oscar-ffi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "oscar-client",
  "thiserror",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "oscar-proto"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "encoding_rs",

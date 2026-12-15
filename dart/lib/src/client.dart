@@ -147,6 +147,25 @@ class JimmClient {
   /// Sets the mood by id, 0 to 35; null clears it.
   Future<void> setXStatus(int? id) => call('set_x_status', {'id': id});
 
+  /// Sets the text others get when they ask while the user is away, not
+  /// available, occupied or in do-not-disturb mode; empty clears it. At most
+  /// 1024 bytes of UTF-8.
+  Future<void> setAwayMessage(String text) => call('set_away_message', {'text': text});
+
+  /// Sets the x-status title (at most 128 bytes) and description (at most
+  /// 1024 bytes) given to clients that ask while an x-status is set.
+  Future<void> setXStatusText(String title, String description) =>
+      call('set_x_status_text', {'title': title, 'description': description});
+
+  /// Asks for a contact's away message: from the server, then from the
+  /// contact's client. Null if there is none or no answer came.
+  Future<String?> fetchAwayMessage(int uin) async => (await call('fetch_away_message', {'uin': uin})) as String?;
+
+  /// Asks a contact's client for its x-status text: `title` and
+  /// `description`, or null if there is none or no answer came.
+  Future<Map<String, Object?>?> fetchXStatusText(int uin) async =>
+      (await call('fetch_x_status_text', {'uin': uin})) as Map<String, Object?>?;
+
   /// The contact list as bytes to keep for the next run; pass them as
   /// [ConnectOptions.rosterCache].
   Future<Uint8List> rosterCache() async => base64Decode((await call('roster_cache'))! as String);

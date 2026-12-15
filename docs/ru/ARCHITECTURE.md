@@ -230,7 +230,8 @@ crates/oscar-proto/src/
   snac.rs          заголовок SNAC
   charset.rs       кодировки текста
   status.rs        статусы
-  messages/        по файлу на группу SNAC: auth, oservice, locate, icbm, feedbag, bart, icq, user_info
+  messages/        по файлу на группу SNAC: auth, oservice, locate, icbm, feedbag, bart, icq, user_info;
+                   relay: сообщения между клиентами через сервер (away-сообщение, Xtraz)
 crates/oscar-client/src/
   client.rs        публичный API
   config.rs        настройки, политика переподключения, учётные данные

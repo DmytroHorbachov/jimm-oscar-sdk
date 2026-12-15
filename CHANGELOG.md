@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.5.0 — 2026-12-15
+
+For messenger apps: the texts behind a status, as QIP, Miranda and Jimm show them.
+
+- Away message: `set_away_message` (up to 1024 bytes), `Config::with_away_message`.
+  The server holds it only while the status is Away, N/A, Occupied or DND:
+  in other statuses it would mark the user as away for AIM clients.
+- `fetch_away_message(uin)`: asks the server, and if the contact is away in a
+  client that keeps the message to itself (QIP, Miranda, Jimm, &RQ), asks that
+  client over the server relay. `None` if there is none or no answer in 5 s.
+- X-status title and description (Xtraz): `set_x_status_text`,
+  `Config::with_x_status_text`, `fetch_x_status_text(uin)` returning
+  `XStatusText { title, description }`. Both the ICQ form and jimmapp's short
+  form are read and answered.
+- The SDK answers these questions from other clients by itself and reports
+  them as `Event::StatusRequested { uin, what }` (the "magic eye").
+- Text that old clients send over channel 2 to get a delivery receipt is now
+  delivered as a message and acknowledged; before, it was dropped. It mattered
+  when presenting as QIP or Miranda.
+- The SDK announces the server relay and Xtraz capabilities, so these clients
+  know they can ask.
+- C/JSON API: options `away_message`, `x_status_title`, `x_status_description`;
+  methods `set_away_message`, `set_x_status_text`, `fetch_away_message`,
+  `fetch_x_status_text`; event `status_requested`. PHP, Go, Java, Dart,
+  Kotlin, Swift and Python get the same.
+- `oscar-proto`: module `messages::relay`; `locate::SetAwayMessage`,
+  `AwayMessageQuery`, `UserInfoReply` (`Incoming::UserInfo`);
+  `icbm::ClientError` gains `channel` and `data`; `LegacyCharset::encode`.
+- README rewritten for app developers, with release downloads and CI.
+
 ## 0.4.0 — 2026-12-15
 
 For messenger apps: what the user sees in the contact list.

@@ -214,25 +214,32 @@ impl HostAck {
     }
 }
 
-/// `0x04/0x0B`: the recipient's client rejected a message.
+/// `0x04/0x0B`: the recipient's client rejected a message, or, with code
+/// [`crate::messages::relay::ACK_CODE`], answered a relayed request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientError {
-    /// Cookie of the rejected message.
+    /// Cookie of the message.
     pub cookie: u64,
-    /// Recipient.
+    /// Channel of the message.
+    pub channel: u16,
+    /// The other client.
     pub screen_name: String,
     /// Reason code.
     pub code: u16,
+    /// Channel-specific data, such as the answer.
+    pub data: Vec<u8>,
 }
 
 impl ClientError {
     pub(crate) fn decode(r: &mut Reader<'_>) -> Result<Self> {
         let cookie = r.u64_be()?;
-        let _channel = r.u16_be()?;
+        let channel = r.u16_be()?;
         Ok(Self {
             cookie,
+            channel,
             screen_name: String::from_utf8_lossy(r.u8_prefixed()?).into_owned(),
             code: r.u16_be()?,
+            data: r.rest().to_vec(),
         })
     }
 }

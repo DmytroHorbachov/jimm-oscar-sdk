@@ -92,7 +92,8 @@ public final class LiveTest {
         try (JimmClient alice = JimmClient.connect(host, port, 100001, "pw100001", null);
              JimmClient bob = JimmClient.connect(host, port, 100002, "pw100002",
                      new Options().initialStatus(Status.AWAY).clientProfile("miranda")
-                             .statusText("из Java").xStatus(5))) {
+                             .statusText("из Java").xStatus(5)
+                             .awayMessage("отошёл из Java").xStatusText("Думаю", "о Java"))) {
             check(alice.uin() == 100001 && bob.uin() == 100002, "both accounts signed on");
 
             Event connected = waitFor(bob, e -> Event.TYPE_CONNECTED.equals(e.type()));
@@ -102,6 +103,15 @@ public final class LiveTest {
             check(roster.containsKey("groups") && roster.containsKey("privacy_mode"), "roster shape");
             byte[] cache = alice.rosterCache();
             check(cache.length >= 12 && cache[0] == 'J' && cache[3] == '1', "roster cache");
+            check("отошёл из Java".equals(alice.fetchAwayMessage(100002)), "away message");
+            Map<String, Object> xText = alice.fetchXStatusText(100002);
+            check(xText != null && "Думаю".equals(xText.get("title")) && "о Java".equals(xText.get("description")),
+                    "x-status text");
+            Event read = waitFor(bob, e -> Event.TYPE_STATUS_REQUESTED.equals(e.type()) && e.uin() == 100001);
+            check(read != null && "x_status".equals(read.getString("what")), "status requested event");
+            bob.setXStatusText("", "");
+            bob.setAwayMessage("");
+            check(alice.fetchAwayMessage(100002) == null, "away message cleared");
             bob.setStatusText("снова из Java");
             bob.setXStatus(null);
             throwsKind(ErrorKind.INVALID_ARGUMENT, () -> bob.setXStatus(36), "x-status 36");

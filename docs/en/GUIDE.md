@@ -68,7 +68,7 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.4.0" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.5.0" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
@@ -78,6 +78,8 @@ password it returns `Error::LoginRefused`.
 | `with_profile(ClientProfile)` | Jimm | which client to present as, see [section 4](#4-status) |
 | `with_status_text(text)` | empty | status text right after sign-on |
 | `with_x_status(Option<XStatus>)` | none | extended status (mood) right after sign-on |
+| `with_x_status_text(title, description)` | empty | x-status title and description, see [section 4](#4-status) |
+| `with_away_message(text)` | empty | away message, see [section 4](#4-status) |
 | `with_roster_cache(&[u8])` | none | contact list from an earlier run, see [section 6](#6-contact-list) |
 
 The password in `Credentials` never reaches logs: `Debug` prints `<redacted>`.
@@ -106,6 +108,7 @@ while let Some(event) = events.recv().await {
         Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
         Event::MessageReceived(msg) => show_message(&msg),
         Event::MessageAcked { to } => mark_delivered(to),
+        Event::StatusRequested { uin, what } => note_reader(uin, what),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
         Event::AuthorizationReplied { uin, granted, reason } => {}
@@ -127,6 +130,7 @@ while let Some(event) = events.recv().await {
 | `PresenceChanged` | a contact signed on, signed off, changed status or avatar |
 | `MessageReceived` | a new message; `msg.offline == true` means it arrived while you were offline |
 | `MessageAcked` | the server accepted your message |
+| `StatusRequested` | another client read your away message or x-status text (`what`); the SDK has answered it |
 | `Typing` | the other side is typing, paused or cleared the text |
 | `AuthorizationRequested` | someone wants to add you |
 | `AuthorizationReplied` | the answer to your request |
@@ -181,6 +185,46 @@ Miranda: `XStatus::new(id)` for ids 0 to 35, `XStatus::all()` for the list,
 
 For a contact: `info.status_text: Option<String>` and
 `info.x_status: Option<XStatus>`.
+
+### X-status title and description
+
+QIP, Miranda and ICQ 5 show a title and a description under the mood icon.
+They are not part of presence: a client asks for them when the user opens
+the contact, and the other client answers.
+
+```rust
+client.set_x_status_text("Listening", "Kino, «Gruppa krovi»").await?;
+let text = client.fetch_x_status_text(uin).await?;   // Option<XStatusText>
+```
+
+The SDK answers such questions by itself while an x-status is set. Without a
+title and description it answers with the mood's name. The title is up to 128
+bytes (`MAX_X_STATUS_TITLE_BYTES`), the description up to 1024
+(`MAX_X_STATUS_DESCRIPTION_BYTES`). `fetch_x_status_text` returns `None` if
+the contact has no text, is offline, or its client did not answer within 5
+seconds. Many clients never answer.
+
+### Away message
+
+The text others get when they ask while you are away:
+
+```rust
+client.set_away_message("Back at five").await?;   // "" clears it
+client.set_status(Status::Away).await?;
+let theirs = client.fetch_away_message(uin).await?;   // Option<String>
+```
+
+It is given only in Away, N/A, Occupied and DND. In Online, Free for chat
+and Invisible the server holds no message, because one would mark you as
+away for AIM clients. It is up to 1024 bytes (`MAX_AWAY_MESSAGE_BYTES`).
+
+`fetch_away_message` asks the server first. Old ICQ clients (QIP, Miranda,
+Jimm, &RQ) keep the message to themselves. If the contact is away in such a
+client, the SDK asks that client and waits up to 5 seconds. The SDK answers
+the same questions from them by itself.
+
+`Event::StatusRequested { uin, what }` tells you who read your away message
+or x-status text. Jimm calls this the "magic eye".
 
 ### The contact's client
 
@@ -435,7 +479,7 @@ Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connec
 ```
 
 After reconnecting the SDK checks the contact list (downloading it only if it
-changed), restores the status, status text and mood, and fetches offline
+changed), restores the status, status text, mood and away message, and fetches offline
 messages. While there is no connection, including during a
 sign-on attempt, commands return `Error::NotConnected` right away: show the
 user "no connection" and retry later. If the server answers that there were
@@ -553,8 +597,13 @@ Differences from the Rust API:
 - ignoring is `addToList(PrivacyList.IGNORE, uin)`;
 - the client profile, status text, x-status and list cache are set in
   `ConnectOptions` (`clientProfile = "qip_2005"`, `statusText`, `xStatus` as
-  an id 0–35, `rosterCache`); the cache comes from `client.rosterCache()`, the
+  an id 0–35, `xStatusTitle`, `xStatusDescription`, `awayMessage`,
+  `rosterCache`); the cache comes from `client.rosterCache()`, the
   preset and x-status lists from `clientProfiles()` and `xStatuses()`;
+- `fetchXStatusText(uin)` returns an `XStatusText` record (`title`,
+  `description`) or null, `fetchAwayMessage(uin)` a string or null;
+  `SdkEvent.StatusRequested` has `uin` and `what` (`AWAY_MESSAGE`,
+  `X_STATUS`);
 - a contact's `PresenceInfo` has `statusText`, `xStatus` (`id`, `label`) and
   `client` (`name`, `version`).
 

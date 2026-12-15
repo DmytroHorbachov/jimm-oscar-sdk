@@ -162,6 +162,40 @@ func (c *Client) SetXStatus(id *int) error {
 	return c.Call("set_x_status", m{"id": id}, nil)
 }
 
+// SetAwayMessage sets the text others get when they ask while the user is
+// away, not available, occupied or in do-not-disturb mode; "" clears it.
+// At most 1024 bytes of UTF-8.
+func (c *Client) SetAwayMessage(text string) error {
+	return c.Call("set_away_message", m{"text": text}, nil)
+}
+
+// SetXStatusText sets the x-status title (at most 128 bytes) and
+// description (at most 1024 bytes) given to clients that ask while an
+// x-status is set.
+func (c *Client) SetXStatusText(title, description string) error {
+	return c.Call("set_x_status_text", m{"title": title, "description": description}, nil)
+}
+
+// FetchAwayMessage asks for a contact's away message: from the server,
+// then from the contact's client. nil if there is none or no answer came.
+func (c *Client) FetchAwayMessage(uin uint32) (*string, error) {
+	var text *string
+	if err := c.Call("fetch_away_message", m{"uin": uin}, &text); err != nil {
+		return nil, err
+	}
+	return text, nil
+}
+
+// FetchXStatusText asks a contact's client for its x-status title and
+// description. nil if it has none or did not answer within a few seconds.
+func (c *Client) FetchXStatusText(uin uint32) (*XStatusText, error) {
+	var text *XStatusText
+	if err := c.Call("fetch_x_status_text", m{"uin": uin}, &text); err != nil {
+		return nil, err
+	}
+	return text, nil
+}
+
 // RosterCache returns the contact list as bytes to keep for the next run;
 // pass them as Options.RosterCache.
 func (c *Client) RosterCache() ([]byte, error) {
