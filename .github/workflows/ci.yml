@@ -56,6 +56,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      # JNA for java/build.sh: Maven Central answers 429 to busy runners.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/net/java/dev/jna
+          key: jna-${{ hashFiles('java/build.sh') }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"

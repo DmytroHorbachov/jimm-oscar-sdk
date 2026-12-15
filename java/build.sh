@@ -19,7 +19,7 @@ VERSION="$(sed -n "s:.*<version>\(.*\)</version>.*:\1:p" "$DIR/pom.xml" | sed -n
 
 if [ ! -f "$JNA_JAR" ]; then
   mkdir -p "$(dirname "$JNA_JAR")"
-  curl -fsSL -o "$JNA_JAR.part" \
+  curl -fsSL --retry 5 --retry-delay 10 -o "$JNA_JAR.part" \
     "https://repo1.maven.org/maven2/net/java/dev/jna/jna/$JNA_VERSION/jna-$JNA_VERSION.jar"
   mv "$JNA_JAR.part" "$JNA_JAR"
 fi
