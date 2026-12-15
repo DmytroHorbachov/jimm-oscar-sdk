@@ -61,6 +61,38 @@ type Options struct {
 	// AllowPasswordChangeWithoutTLS lets ChangePassword run without TLS,
 	// where the new password is sent in clear text.
 	AllowPasswordChangeWithoutTLS bool `json:"allow_password_change_without_tls,omitempty"`
+	// ClientProfile is the client to present as, a key from
+	// ClientProfiles such as "qip_2005"; empty means Jimm.
+	ClientProfile string `json:"client_profile,omitempty"`
+	// StatusText is shown from sign-on on.
+	StatusText string `json:"status_text,omitempty"`
+	// XStatus is the mood id (0 to 35) shown from sign-on on; nil for none.
+	XStatus *int `json:"x_status,omitempty"`
+	// RosterCache is what Client.RosterCache returned in an earlier run.
+	// If the contact list has not changed since, sign-on does not download
+	// it again.
+	RosterCache []byte `json:"roster_cache,omitempty"`
+}
+
+// Int returns a pointer to i, for Options.XStatus.
+func Int(i int) *int { return &i }
+
+// XStatus is an extended status (mood).
+type XStatus struct {
+	ID    int    `json:"id"`
+	Label string `json:"label"`
+}
+
+// ClientInfo is the client a contact uses.
+type ClientInfo struct {
+	Name    string  `json:"name"`
+	Version *string `json:"version"`
+}
+
+// ClientProfile is a client this one can present as.
+type ClientProfile struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
 }
 
 // Bool returns a pointer to b, for the *bool fields of Options.
@@ -80,6 +112,12 @@ type Presence struct {
 	IdleSeconds *int64     `json:"idle_seconds"`
 	OnlineSince *int64     `json:"online_since"`
 	Avatar      *AvatarRef `json:"avatar"`
+	// StatusText is the contact's status text, nil if none.
+	StatusText *string `json:"status_text"`
+	// XStatus is the contact's mood, nil if none.
+	XStatus *XStatus `json:"x_status"`
+	// Client is the contact's client, nil if it cannot be told.
+	Client *ClientInfo `json:"client"`
 }
 
 // Group is a contact-list group.

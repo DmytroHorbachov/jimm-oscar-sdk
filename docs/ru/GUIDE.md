@@ -67,13 +67,17 @@ let (client, mut events) = Client::connect(config, credentials).await?;
 |---|---|---|
 | `with_tls(true)` | выкл. | TLS (нужна фича `tls`) |
 | `with_initial_status(s)` | `Online` | статус сразу после входа |
-| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.3.1» | имя и версия клиента, которые видит сервер |
+| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.4.0» | имя и версия клиента, которые видит сервер |
 | `with_legacy_charset(c)` | `Windows1251` | кодировка старых клиентов (Jimm на J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 с | сколько ждать ответа на команду |
 | `with_keepalive_interval(d)` | 60 с | как часто слать пинг |
 | `with_offline_messages(bool)` | вкл. | забирать офлайн-сообщения после входа |
 | `with_reconnect(ReconnectPolicy)` | вкл., 1 с → 1 мин | переподключение, см. [раздел 12](#12-обрывы-связи) |
 | `with_password_change_without_tls(bool)` | выкл. | разрешить `change_password` без TLS |
+| `with_profile(ClientProfile)` | Jimm | каким клиентом представляться, см. [раздел 4](#4-статус) |
+| `with_status_text(text)` | пусто | текстовый статус сразу после входа |
+| `with_x_status(Option<XStatus>)` | нет | x-статус (настроение) сразу после входа |
+| `with_roster_cache(&[u8])` | нет | контакт-лист из прошлого запуска, см. [раздел 6](#6-контакт-лист) |
 
 Пароль в `Credentials` не попадает в логи: `Debug` выводит `<redacted>`.
 
@@ -158,8 +162,47 @@ match contact.presence {
 }
 ```
 
-В `OnlineInfo` также есть `idle` (сколько неактивен), `online_since` и
-`avatar`.
+В `OnlineInfo` также есть `idle` (сколько неактивен), `online_since`,
+`avatar` и то, что описано ниже.
+
+### Текстовый статус и x-статус
+
+```rust
+use oscar_client::XStatus;
+
+client.set_status_text("на море 🌊").await?;            // "" — убрать
+client.set_x_status(XStatus::new(10)).await?;            // «Слушаю музыку»; None — убрать
+```
+
+Текст — до 251 байта UTF-8 (`MAX_STATUS_TEXT_BYTES`), длиннее даёт
+`InvalidArgument`. X-статус — одна из 36 иконок настроения, как в Jimm, QIP и
+Miranda: `XStatus::new(id)` для id от 0 до 35, `XStatus::all()` — весь список,
+`label()` — английское название. Оба сохраняются после переподключения.
+
+У контакта: `info.status_text: Option<String>` и `info.x_status: Option<XStatus>`.
+
+### Клиент собеседника
+
+`info.client: Option<ClientInfo>` — с какого клиента сидит контакт: `name`
+(`QIP`, `Miranda`, `Jimm`, `ICQ 6`, `Kopete`, …) и `version`, если клиент её
+сообщает. Определяется по capabilities и «отпечаткам» в данных прямого
+соединения, по правилам Jimm. Официальные клиенты часто сообщают о себе
+слишком мало — тогда `None`. Сырые capabilities — в `info.capabilities`.
+
+### Каким клиентом представляться
+
+```rust
+use oscar_client::KnownClient;
+
+let config = Config::new("jimm.online", 5190)
+    .with_profile(KnownClient::Qip2005.profile());
+```
+
+По умолчанию SDK представляется как Jimm. Пресеты `KnownClient`: Jimm,
+Miranda, QIP 2005, QIP Infium, QIP PDA (Symbian и Windows), ICQ 5.1, ICQ 6,
+&RQ, R&Q, Kopete, Mac ICQ, StICQ, VmICQ, mChat; `KnownClient::ALL` — весь
+список, `key()` — короткое имя (`qip_2005`) для настроек. Свой вариант —
+`ClientProfile { capabilities, dc_info }`.
 
 ## 5. Сообщения
 
@@ -239,6 +282,23 @@ match client.add_contact(bob, group, None, "Привет, добавь меня"
 ```
 
 У такого контакта `awaiting_authorization == true`, пока он не ответит.
+
+### Кэш контакт-листа
+
+Чтобы не качать весь список при каждом входе (на мобильном это заметный
+трафик), сохраните его и отдайте при следующем запуске:
+
+```rust
+// после Event::RosterLoaded или в любой момент
+let cache: Vec<u8> = client.roster().await?.to_cache();
+// ... сохранить в файл, отдельно для каждого аккаунта ...
+
+let config = Config::new("jimm.online", 5190).with_roster_cache(&cache);
+```
+
+При входе SDK спрашивает сервер, менялся ли список с момента кэша. Если нет —
+берёт список из кэша, если да — скачивает заново. Повреждённый кэш молча
+игнорируется. При переподключении SDK так же сверяет текущий список сам.
 
 ## 7. Авторизация
 
@@ -372,8 +432,9 @@ if let Presence::Online(info) = &contact.presence {
 Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connected → RosterLoaded
 ```
 
-После переподключения SDK заново загружает контакт-лист, восстанавливает статус
-и забирает офлайн-сообщения. Пока связи нет, в том числе во время попытки
+После переподключения SDK сверяет контакт-лист (скачивает его, только если он
+изменился), восстанавливает статус, текстовый статус и x-статус и забирает
+офлайн-сообщения. Пока связи нет, в том числе во время попытки
 входа, команды сразу возвращают `Error::NotConnected`: покажите пользователю
 «нет связи» и повторите позже. Если сервер ответил, что входов с этого IP
 слишком много, следующая попытка будет не раньше чем через 65 секунд.
@@ -485,7 +546,13 @@ try await client.sendMessage(to: 100002, text: "Привет")
   главный поток;
 - поиск разбит на три метода: `searchByUin`, `searchByEmail`, `searchByName`;
 - `profile(uin)` возвращает плоскую запись со всеми полями анкеты;
-- игнор — это `addToList(PrivacyList.IGNORE, uin)`.
+- игнор — это `addToList(PrivacyList.IGNORE, uin)`;
+- профиль клиента, текстовый статус, x-статус и кэш списка задаются в
+  `ConnectOptions` (`clientProfile = "qip_2005"`, `statusText`, `xStatus` —
+  номер 0–35, `rosterCache`); кэш берётся из `client.rosterCache()`, списки
+  пресетов и x-статусов — `clientProfiles()` и `xStatuses()`;
+- у контакта в `PresenceInfo` есть `statusText`, `xStatus` (`id`, `label`) и
+  `client` (`name`, `version`).
 
 ## 15. Частые вопросы
 

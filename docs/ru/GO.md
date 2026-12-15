@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.1
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
 ```
 
 Библиотека ищется в таком порядке:
@@ -81,6 +81,10 @@ for ev, err := range client.Events(ctx) {
 | `RequestTimeoutMs` | `20000` | сколько ждать ответа сервера; не меньше 100 |
 | `FetchOfflineMessages` | `true` | загружать офлайн-сообщения после входа |
 | `AllowPasswordChangeWithoutTLS` | `false` | разрешить `ChangePassword` без TLS, когда новый пароль идёт открытым текстом |
+| `ClientProfile` | Jimm | каким клиентом представляться: `Key` из `jimmoscar.ClientProfiles()`, например `qip_2005` |
+| `StatusText` | пусто | текстовый статус после входа |
+| `XStatus` | нет | x-статус 0–35 после входа; задаётся через `jimmoscar.Int(10)`; список — `jimmoscar.XStatuses()` |
+| `RosterCache` | нет | `Client.RosterCache()` из прошлого запуска: неизменившийся контакт-лист не скачивается заново |
 
 Вне тестового стенда включайте TLS: без него записанный вход можно подобрать
 офлайн и перехватить сессию ([PHP.md](PHP.md#подключение)).
@@ -103,6 +107,8 @@ for ev, err := range client.Events(ctx) {
 |---|---|
 | `UIN() uint32` | свой UIN |
 | `SetStatus(Status)`, `SetIdle(seconds)` | присутствие |
+| `SetStatusText(text)`, `SetXStatus(id *int)` | текстовый статус (до 251 байта) и x-статус; `""` и `nil` убирают |
+| `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
 | `SetTyping(to, TypingState)` | «печатает…» |
 | `Roster() (*Roster, error)` | контакт-лист со статусами |

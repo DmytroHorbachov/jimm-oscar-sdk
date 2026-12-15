@@ -218,8 +218,12 @@ live() {
   # the database, so every suite gets its own server.
   step "start test server" fresh_server "$src"
   step "Rust live tests" env OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
-    cargo test -p oscar-client --test live
+    cargo test -p oscar-client --test live -- --skip roster_cache
   cp .oscar-test/server.log "$LOG_DIR/server-rust.log" 2>/dev/null || true
+  step "restart test server" fresh_server "$src"
+  step "Rust live test: roster cache" env OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 \
+    cargo test -p oscar-client --test live roster_cache
+  cp .oscar-test/server.log "$LOG_DIR/server-rust-cache.log" 2>/dev/null || true
 
   if command -v php >/dev/null && grep -qix ffi <<<"$(php -m 2>/dev/null)"; then
     step "restart test server" fresh_server "$src"

@@ -16,20 +16,20 @@ Jar прикреплён к каждому релизу на GitHub (`jimm-oscar
 Добавьте его вместе с JNA в class path:
 
 ```sh
-java -cp jimm-oscar-0.3.1.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.4.0.jar:jna-5.17.0.jar:. MyBot
 ```
 
 С Maven установите jar в локальный репозиторий и подключите зависимость:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.3.1.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.4.0.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.3.1</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -76,7 +76,9 @@ try (JimmClient client = JimmClient.connect("127.0.0.1", 5190, 100001,
 
 `new Options()` с цепочкой сеттеров: `tls`, `initialStatus`, `clientName`,
 `legacyCharset` (`windows1251` или `latin1`), `autoReconnect`,
-`requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`.
+`requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`,
+`clientProfile` (`key` из `JimmClient.clientProfiles()`), `statusText`,
+`xStatus` (0–35, список — `JimmClient.xStatuses()`), `rosterCache(byte[])`.
 Незаданные значения берутся по умолчанию из библиотеки (см.
 [GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
 
@@ -98,7 +100,8 @@ try (JimmClient client = JimmClient.connect("127.0.0.1", 5190, 100001,
 `setPrivacyMode`, `setAuthRequired`, `searchByUin`, `searchByEmail`,
 `searchByName`, `profile`, `updateBasicInfo`, `updateMoreInfo`,
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
-`fetchAvatar`, `call(method, args)`, `close()`. Описания и ограничения — в
+`fetchAvatar`, `setStatusText`, `setXStatus(Integer)`, `rosterCache()`,
+`call(method, args)`, `close()`. Описания и ограничения — в
 [PHP.md](PHP.md#методы).
 
 ## Ошибки

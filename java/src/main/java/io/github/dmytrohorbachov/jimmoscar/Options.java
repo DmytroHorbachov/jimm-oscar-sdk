@@ -64,6 +64,37 @@ public final class Options {
         return this;
     }
 
+    /**
+     * Client to present as: a key from {@link JimmClient#clientProfiles()},
+     * such as {@code qip_2005}. Default: Jimm.
+     */
+    public Options clientProfile(String key) {
+        values.put("client_profile", key);
+        return this;
+    }
+
+    /** Status text from sign-on on. */
+    public Options statusText(String text) {
+        values.put("status_text", text);
+        return this;
+    }
+
+    /** Mood id (0 to 35) from sign-on on. */
+    public Options xStatus(int id) {
+        values.put("x_status", id);
+        return this;
+    }
+
+    /**
+     * What {@link JimmClient#rosterCache()} returned in an earlier run. If
+     * the contact list has not changed since, sign-on does not download it
+     * again.
+     */
+    public Options rosterCache(byte[] cache) {
+        values.put("roster_cache", java.util.Base64.getEncoder().encodeToString(cache));
+        return this;
+    }
+
     Map<String, Object> toMap() {
         return new LinkedHashMap<>(values);
     }

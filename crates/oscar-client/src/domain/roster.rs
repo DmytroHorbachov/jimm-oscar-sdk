@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use oscar_proto::LegacyCharset;
+use oscar_proto::buf::{Reader, Writer};
 use oscar_proto::consts::feedbag as fb;
 use oscar_proto::messages::bart::BartId;
 use oscar_proto::messages::feedbag::Item;
@@ -140,7 +142,11 @@ pub struct Roster {
     items: BTreeMap<(u16, u16), Item>,
     presence: HashMap<Uin, Presence>,
     next_id: u16,
+    last_update: u32,
 }
+
+/// Start of a roster cache, see [`Roster::to_cache`].
+const CACHE_MAGIC: &[u8; 4] = b"JRC1";
 
 impl Roster {
     /// Builds the roster from the server's items.
@@ -148,6 +154,54 @@ impl Roster {
         let mut roster = Self::default();
         roster.replace_items(items);
         roster
+    }
+
+    /// When the server last changed the list, Unix seconds, as of the
+    /// last full download; 0 if unknown.
+    pub const fn last_update(&self) -> u32 {
+        self.last_update
+    }
+
+    pub(crate) const fn set_last_update(&mut self, last_update: u32) {
+        self.last_update = last_update;
+    }
+
+    /// Number of items, as the server counts them.
+    pub fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The list as bytes to keep between runs. Pass them to
+    /// [`crate::Config::with_roster_cache`] next time: if the list has not
+    /// changed, sign-on skips downloading it. Keep one cache per account.
+    pub fn to_cache(&self) -> Vec<u8> {
+        let mut w = Writer::new();
+        w.bytes(CACHE_MAGIC).u32_be(self.last_update);
+        w.u32_be(u32::try_from(self.items.len()).unwrap_or(u32::MAX));
+        for item in self.items.values() {
+            item.encode(&mut w);
+        }
+        w.into_vec()
+    }
+
+    /// Reads a cache written by [`Self::to_cache`]; `None` if it is damaged
+    /// or from another version.
+    pub fn from_cache(bytes: &[u8]) -> Option<Self> {
+        let mut r = Reader::new(bytes);
+        if r.bytes(CACHE_MAGIC.len()).ok()? != CACHE_MAGIC {
+            return None;
+        }
+        let last_update = r.u32_be().ok()?;
+        let count = r.u32_be().ok()?;
+        let items = (0..count)
+            .map(|_| Item::decode(&mut r, LegacyCharset::default()).ok())
+            .collect::<Option<Vec<_>>>()?;
+        if !r.is_empty() {
+            return None;
+        }
+        let mut roster = Self::from_items(items);
+        roster.last_update = last_update;
+        Some(roster)
     }
 
     pub(crate) fn replace_items(&mut self, items: impl IntoIterator<Item = Item>) {
@@ -622,6 +676,38 @@ fn root_item(groups: &[u16]) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_round_trip() {
+        let items = vec![
+            Item {
+                name: String::new(),
+                group_id: 0,
+                item_id: 0,
+                class: fb::CLASS_GROUP,
+                attrs: oscar_proto::tlv::TlvList::new(),
+            },
+            Item {
+                name: "Друзья".into(),
+                group_id: 7,
+                item_id: 0,
+                class: fb::CLASS_GROUP,
+                attrs: oscar_proto::tlv::TlvList::new(),
+            },
+        ];
+        let mut roster = Roster::from_items(items);
+        roster.set_last_update(1_700_000_000);
+        let back = Roster::from_cache(&roster.to_cache()).expect("cache");
+        assert_eq!(back.last_update(), 1_700_000_000);
+        assert_eq!(
+            back.items().collect::<Vec<_>>(),
+            roster.items().collect::<Vec<_>>()
+        );
+        assert!(Roster::from_cache(b"junk").is_none());
+        let mut cut = roster.to_cache();
+        cut.pop();
+        assert!(Roster::from_cache(&cut).is_none());
+    }
 
     fn uin(n: u32) -> Uin {
         Uin::new(n).unwrap()

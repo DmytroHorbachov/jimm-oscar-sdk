@@ -123,7 +123,12 @@ pub enum Incoming {
     /// `0x13/0x06`: contact list.
     Feedbag(feedbag::FeedbagReply),
     /// `0x13/0x0F`: contact list unchanged.
-    FeedbagNotModified,
+    FeedbagNotModified {
+        /// When the server last changed the list, Unix seconds.
+        last_update: u32,
+        /// Number of items on the server (modulo 256).
+        count: u8,
+    },
     /// `0x13/0x0E`: result codes of a change.
     FeedbagStatus(Vec<u16>),
     /// `0x13/0x08`: an item was added from another session or by the server.
@@ -202,7 +207,10 @@ pub fn decode(header: &Header, body: &[u8], legacy: LegacyCharset) -> Result<Inc
         }
 
         (family::FEEDBAG, fb::REPLY) => I::Feedbag(feedbag::FeedbagReply::decode(&mut r, legacy)?),
-        (family::FEEDBAG, fb::REPLY_NOT_MODIFIED) => I::FeedbagNotModified,
+        (family::FEEDBAG, fb::REPLY_NOT_MODIFIED) => I::FeedbagNotModified {
+            last_update: r.u32_be().unwrap_or(0),
+            count: r.u8().unwrap_or(0),
+        },
         (family::FEEDBAG, fb::STATUS) => I::FeedbagStatus(feedbag::decode_status(&mut r)?),
         (family::FEEDBAG, fb::INSERT_ITEM) => {
             I::FeedbagInserted(feedbag::Item::decode_all(&mut r, legacy)?)

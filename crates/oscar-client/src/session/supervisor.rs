@@ -8,13 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use oscar_proto::Status;
 use oscar_proto::messages::auth::LoginFailureCode;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
 use super::actor::{Session, SessionEnd};
-use super::command::Command;
+use super::command::{Appearance, Command};
 use crate::config::{Config, Credentials};
 use crate::error::{Error, Result};
 use crate::event::{DisconnectReason, Event, EventSender};
@@ -33,14 +32,19 @@ pub(crate) async fn spawn(
     events: EventSender,
 ) -> Result<()> {
     let snapshot = lock(&credentials).clone();
-    let status = config.initial_status;
-    let established =
-        login::sign_on(&config, &snapshot, status.to_wire(config.status_flags)).await?;
+    let appearance = Appearance::initial(&config);
+    let established = login::sign_on(
+        &config,
+        &snapshot,
+        &appearance,
+        config.roster_cache.as_ref(),
+    )
+    .await?;
     let session = Session::new(
         established,
         Arc::clone(&config),
         snapshot.uin,
-        status,
+        appearance,
         events.clone(),
     );
     tokio::spawn(supervise(session, config, credentials, commands, events));
@@ -55,7 +59,7 @@ async fn supervise(
     events: EventSender,
 ) {
     loop {
-        let status = session.status();
+        let appearance = session.appearance().clone();
         // A bug in the session must not kill the client silently: callers
         // would only ever see `Closed`. Report it and sign on afresh.
         let end = match CatchUnwind(Box::pin(session.run(&mut commands))).await {
@@ -64,17 +68,20 @@ async fn supervise(
                 error!(%message, "session panicked");
                 SessionEnd {
                     reason: DisconnectReason::Network(format!("internal error: {message}")),
-                    status,
+                    appearance,
+                    roster: None,
                 }
             }
         };
         info!(reason = ?end.reason, "session ended");
         let retry = end.reason.allows_reconnect() && config.reconnect.enabled;
-        let _ = events.send(Event::Disconnected { reason: end.reason });
+        let _ = events.send(Event::Disconnected {
+            reason: end.reason.clone(),
+        });
         if !retry {
             return;
         }
-        match reconnect(&config, &credentials, end.status, &mut commands, &events).await {
+        match reconnect(&config, &credentials, end, &mut commands, &events).await {
             Some(next) => session = next,
             None => return,
         }
@@ -113,10 +120,14 @@ fn between_sessions(command: Option<Command>, events: &EventSender) -> Interrupt
 async fn reconnect(
     config: &Arc<Config>,
     credentials: &Arc<Mutex<Credentials>>,
-    status: Status,
+    end: SessionEnd,
     commands: &mut mpsc::Receiver<Command>,
     events: &EventSender,
 ) -> Option<Session> {
+    let SessionEnd {
+        appearance, roster, ..
+    } = end;
+    let cached = roster.or_else(|| config.roster_cache.clone());
     let policy = config.reconnect;
     let mut attempt = 0;
     let mut extra_pause = Duration::ZERO;
@@ -145,7 +156,7 @@ async fn reconnect(
         }
 
         let snapshot = lock(credentials).clone();
-        let sign_on = login::sign_on(config, &snapshot, status.to_wire(config.status_flags));
+        let sign_on = login::sign_on(config, &snapshot, &appearance, cached.as_ref());
         tokio::pin!(sign_on);
         let result: Result<Established> = loop {
             tokio::select! {
@@ -165,7 +176,7 @@ async fn reconnect(
                     established,
                     Arc::clone(config),
                     snapshot.uin,
-                    status,
+                    appearance.clone(),
                     events.clone(),
                 ));
             }

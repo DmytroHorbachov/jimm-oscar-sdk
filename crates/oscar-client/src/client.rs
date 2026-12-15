@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use oscar_proto::Status;
 use oscar_proto::consts::{bart as bart_c, icq as icq_c};
+use oscar_proto::identity::XStatus;
 use oscar_proto::messages::bart::DownloadQuery;
 use oscar_proto::messages::feedbag::{
     PreAuthorize, RemoveMe, RequestAuthorization, RespondAuthorization,
@@ -19,6 +20,9 @@ use tokio::sync::{mpsc, oneshot};
 /// (two bytes, four for emoji). The SDK announces the same limit for
 /// messages it receives.
 pub const MAX_MESSAGE_BYTES: usize = 8000;
+
+/// Longest status text, in bytes of UTF-8. The server keeps no more.
+pub const MAX_STATUS_TEXT_BYTES: usize = oscar_proto::consts::bart::MAX_STATUS_TEXT;
 
 use crate::config::{Config, Credentials};
 use crate::domain::{
@@ -149,6 +153,27 @@ impl Client {
     /// Changes own status.
     pub async fn set_status(&self, status: Status) -> Result<()> {
         self.call(|r| Command::SetStatus(status, r)).await
+    }
+
+    /// Sets the status text others see next to the status; an empty text
+    /// clears it. It survives reconnects.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] if the text is longer than
+    /// [`MAX_STATUS_TEXT_BYTES`] bytes of UTF-8.
+    pub async fn set_status_text(&self, text: impl Into<String>) -> Result<()> {
+        let text = text.into();
+        if text.len() > MAX_STATUS_TEXT_BYTES {
+            return Err(Error::InvalidArgument("status text is too long"));
+        }
+        self.call(|r| Command::SetStatusText(text, r)).await
+    }
+
+    /// Sets the extended status (mood icon); `None` clears it. It survives
+    /// reconnects.
+    pub async fn set_x_status(&self, x_status: Option<XStatus>) -> Result<()> {
+        self.call(|r| Command::SetXStatus(x_status, r)).await
     }
 
     /// Reports how long the user has been inactive; `Duration::ZERO` clears it.

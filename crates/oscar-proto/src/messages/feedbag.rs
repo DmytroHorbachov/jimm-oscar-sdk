@@ -107,6 +107,25 @@ impl Item {
     }
 }
 
+/// `0x13/0x05`: asks for the list only if it changed after `last_update`.
+/// The answer is a [`FeedbagReply`] or "not modified" (`0x13/0x0F`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueryIfModified {
+    /// `last_update` of the copy the client has, Unix seconds.
+    pub last_update: u32,
+    /// Number of items in that copy.
+    pub count: u8,
+}
+
+impl Outgoing for QueryIfModified {
+    const FAMILY: u16 = family::FEEDBAG;
+    const SUBTYPE: u16 = fb::QUERY_IF_MODIFIED;
+
+    fn encode_body(&self, w: &mut Writer) {
+        w.u32_be(self.last_update).u8(self.count);
+    }
+}
+
 empty_outgoing!(
     /// `0x13/0x04`: asks for the whole list.
     Query,

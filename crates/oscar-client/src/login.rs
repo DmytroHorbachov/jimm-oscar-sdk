@@ -13,9 +13,9 @@ use oscar_proto::messages::auth::{
 };
 use oscar_proto::messages::feedbag::{self, FeedbagReply};
 use oscar_proto::messages::icbm::AddParameters;
-use oscar_proto::messages::locate::SetCapabilities;
 use oscar_proto::messages::oservice::{
-    ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus, UserInfoQuery,
+    ClientOnline, ClientVersions, RateParamsQuery, RateParamsSubAdd, SetStatus, SetStatusText,
+    UserInfoQuery,
 };
 use oscar_proto::messages::{Incoming, decode};
 use oscar_proto::tlv::{Tlv, TlvList};
@@ -24,6 +24,7 @@ use tracing::debug;
 use crate::config::{Config, Credentials};
 use crate::domain::Roster;
 use crate::error::{Error, Result};
+use crate::session::command::Appearance;
 use crate::transport::{self, Connection, RawSnac};
 
 /// A signed-on BOS connection.
@@ -42,10 +43,11 @@ pub(crate) struct Established {
 pub(crate) async fn sign_on(
     config: &Config,
     credentials: &Credentials,
-    status: u32,
+    appearance: &Appearance,
+    cached: Option<&Roster>,
 ) -> Result<Established> {
     let limit = config.connect_timeout * 2 + config.request_timeout;
-    tokio::time::timeout(limit, run_sign_on(config, credentials, status))
+    tokio::time::timeout(limit, run_sign_on(config, credentials, appearance, cached))
         .await
         .map_err(|_| Error::Timeout)?
 }
@@ -53,7 +55,8 @@ pub(crate) async fn sign_on(
 async fn run_sign_on(
     config: &Config,
     credentials: &Credentials,
-    status: u32,
+    appearance: &Appearance,
+    cached: Option<&Roster>,
 ) -> Result<Established> {
     let (bos_address, cookie) = authenticate(config, credentials).await?;
     let (host, port) = split_address(&bos_address, config)?;
@@ -68,7 +71,7 @@ async fn run_sign_on(
                 .collect(),
         )
         .await?;
-    handshake(conn, config, status).await
+    handshake(conn, config, appearance, cached).await
 }
 
 async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(String, Vec<u8>)> {
@@ -151,7 +154,12 @@ async fn auth_request<M: oscar_proto::messages::Outgoing>(
     }
 }
 
-async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result<Established> {
+async fn handshake(
+    mut conn: Connection,
+    config: &Config,
+    appearance: &Appearance,
+    cached: Option<&Roster>,
+) -> Result<Established> {
     let mut stash = Vec::new();
     conn.wait_for(
         |h| h.kind() == (family::OSERVICE, oservice::HOST_ONLINE),
@@ -173,24 +181,30 @@ async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result
 
     let id = conn.next_request_id();
     conn.writer.send_snac(&AddParameters::default(), id).await?;
-    // without the UTF-8 capability the server downgrades incoming text
     let id = conn.next_request_id();
     conn.writer
-        .send_snac(&SetCapabilities::default(), id)
+        .send_snac(&appearance.capabilities(&config.profile), id)
         .await?;
     let id = conn.next_request_id();
-    conn.writer.send_snac(&SetStatus { status }, id).await?;
+    let status = SetStatus {
+        status: appearance.status.to_wire(config.status_flags),
+        dc_info: Some(config.profile.dc_info),
+    };
+    conn.writer.send_snac(&status, id).await?;
+    if !appearance.status_text.is_empty() {
+        let id = conn.next_request_id();
+        let text = SetStatusText {
+            text: appearance.status_text.clone(),
+        };
+        conn.writer.send_snac(&text, id).await?;
+    }
 
-    let reply = conn.request(&feedbag::Query, &mut stash).await?;
-    let items = match decode(&reply.header, &reply.body, config.legacy_charset)? {
-        Incoming::Feedbag(FeedbagReply { items, .. }) => items,
-        Incoming::Error(e) => {
-            return Err(Error::Server {
-                family: e.family,
-                code: e.code,
-            });
-        }
-        _ => return Err(unexpected("feedbag")),
+    let roster = match cached.filter(|r| r.last_update() != 0) {
+        Some(cached) => match fetch_if_modified(&mut conn, config, cached, &mut stash).await? {
+            Some(fresh) => fresh,
+            None => fetch_roster(&mut conn, config, &mut stash).await?,
+        },
+        None => fetch_roster(&mut conn, config, &mut stash).await?,
     };
     let id = conn.next_request_id();
     conn.writer.send_snac(&feedbag::Use, id).await?;
@@ -202,13 +216,80 @@ async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result
     // handles one connection's packets in order, so the reply to this query
     // proves ClientOnline is done, and `connect` returns a usable session.
     conn.request(&UserInfoQuery, &mut stash).await?;
-    debug!(items = items.len(), "signed on");
+    debug!(items = roster.item_count(), "signed on");
 
     Ok(Established {
         conn,
-        roster: Roster::from_items(items),
+        roster,
         stash,
     })
+}
+
+/// Asks for the list only if it changed after `cached` was downloaded.
+/// `None` means the answer does not match the cache, and the list must be
+/// asked for in full.
+async fn fetch_if_modified(
+    conn: &mut Connection,
+    config: &Config,
+    cached: &Roster,
+    stash: &mut Vec<RawSnac>,
+) -> Result<Option<Roster>> {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the protocol counts modulo 256"
+    )]
+    let count = cached.item_count() as u8;
+    // The server answers "not modified" only if its time is before the
+    // given one, so ask with a second added.
+    let query = feedbag::QueryIfModified {
+        last_update: cached.last_update().saturating_add(1),
+        count,
+    };
+    let reply = conn.request(&query, stash).await?;
+    match decode(&reply.header, &reply.body, config.legacy_charset)? {
+        Incoming::FeedbagNotModified {
+            last_update,
+            count: server_count,
+        } => {
+            // a list changed and restored within the same second, or a cache
+            // from another account, shows up as a different time or count
+            if last_update == cached.last_update() && server_count == count {
+                debug!("contact list unchanged; using the cache");
+                let mut roster = Roster::from_items(cached.items().cloned());
+                roster.set_last_update(last_update);
+                Ok(Some(roster))
+            } else {
+                Ok(None)
+            }
+        }
+        other => roster_from(other).map(Some),
+    }
+}
+
+async fn fetch_roster(
+    conn: &mut Connection,
+    config: &Config,
+    stash: &mut Vec<RawSnac>,
+) -> Result<Roster> {
+    let reply = conn.request(&feedbag::Query, stash).await?;
+    roster_from(decode(&reply.header, &reply.body, config.legacy_charset)?)
+}
+
+fn roster_from(incoming: Incoming) -> Result<Roster> {
+    match incoming {
+        Incoming::Feedbag(FeedbagReply {
+            items, last_update, ..
+        }) => {
+            let mut roster = Roster::from_items(items);
+            roster.set_last_update(last_update);
+            Ok(roster)
+        }
+        Incoming::Error(e) => Err(Error::Server {
+            family: e.family,
+            code: e.code,
+        }),
+        _ => Err(unexpected("feedbag")),
+    }
 }
 
 /// Splits `host:port`, `[ipv6]:port`, or a bare host or IPv6 address,

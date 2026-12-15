@@ -151,6 +151,27 @@ type m = map[string]any
 // SetStatus changes the online status.
 func (c *Client) SetStatus(s Status) error { return c.Call("set_status", m{"status": s}, nil) }
 
+// SetStatusText sets the status text others see; "" clears it. At most
+// 251 bytes of UTF-8.
+func (c *Client) SetStatusText(text string) error {
+	return c.Call("set_status_text", m{"text": text}, nil)
+}
+
+// SetXStatus sets the mood by id, 0 to 35; nil clears it.
+func (c *Client) SetXStatus(id *int) error {
+	return c.Call("set_x_status", m{"id": id}, nil)
+}
+
+// RosterCache returns the contact list as bytes to keep for the next run;
+// pass them as Options.RosterCache.
+func (c *Client) RosterCache() ([]byte, error) {
+	var cache []byte
+	if err := c.Call("roster_cache", nil, &cache); err != nil {
+		return nil, err
+	}
+	return cache, nil
+}
+
 // SetIdle reports idle time; 0 clears it.
 func (c *Client) SetIdle(seconds uint32) error {
 	return c.Call("set_idle", m{"seconds": seconds}, nil)

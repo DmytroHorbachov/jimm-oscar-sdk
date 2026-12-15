@@ -148,6 +148,30 @@ func Version() (string, error) {
 	return C.GoString(C.jo_version()), nil
 }
 
+// ClientProfiles lists the clients a client can present as.
+func ClientProfiles() ([]ClientProfile, error) {
+	if err := ensureLoaded(); err != nil {
+		return nil, err
+	}
+	var out []ClientProfile
+	if err := nativeCall(0, "client_profiles", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// XStatuses lists every mood, by id.
+func XStatuses() ([]XStatus, error) {
+	if err := ensureLoaded(); err != nil {
+		return nil, err
+	}
+	var out []XStatus
+	if err := nativeCall(0, "x_statuses", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // reply copies a JSON reply, frees it and unpacks {"ok"} or {"error"}.
 func reply(ptr *C.char, out any) error {
 	if ptr == nil {

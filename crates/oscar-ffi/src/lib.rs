@@ -209,6 +209,19 @@ pub struct ConnectOptions {
     /// in clear text.
     #[uniffi(default = false)]
     pub allow_password_change_without_tls: bool,
+    /// Which client to present as, e.g. `qip_2005`; `None` means Jimm.
+    /// See [`client_profiles`].
+    #[uniffi(default = None)]
+    pub client_profile: Option<String>,
+    /// Status text from sign-on on.
+    #[uniffi(default = "")]
+    pub status_text: String,
+    /// Extended status (mood) id from sign-on on, 0 to 35.
+    #[uniffi(default = None)]
+    pub x_status: Option<u8>,
+    /// Contact list saved by [`JimmClient::roster_cache`] in an earlier run.
+    #[uniffi(default = None)]
+    pub roster_cache: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for ConnectOptions {
@@ -228,6 +241,16 @@ impl std::fmt::Debug for ConnectOptions {
             .field(
                 "allow_password_change_without_tls",
                 &self.allow_password_change_without_tls,
+            )
+            .field("client_profile", &self.client_profile)
+            .field("status_text", &self.status_text)
+            .field("x_status", &self.x_status)
+            .field(
+                "roster_cache",
+                &self
+                    .roster_cache
+                    .as_ref()
+                    .map(|c| format!("{} bytes", c.len())),
             )
             .finish()
     }
@@ -277,6 +300,72 @@ pub struct PresenceInfo {
     pub online_since: Option<u64>,
     /// Current avatar.
     pub avatar: Option<AvatarRef>,
+    /// Status text.
+    pub status_text: Option<String>,
+    /// Extended status (mood).
+    pub x_status: Option<XStatusInfo>,
+    /// The contact's client, when it can be told.
+    pub client: Option<ClientInfo>,
+}
+
+/// Extended status (mood).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct XStatusInfo {
+    /// Id, 0 to 35.
+    pub id: u8,
+    /// English name.
+    pub label: String,
+}
+
+impl From<sdk::XStatus> for XStatusInfo {
+    fn from(x: sdk::XStatus) -> Self {
+        Self {
+            id: x.id(),
+            label: x.label().to_owned(),
+        }
+    }
+}
+
+/// A contact's client.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ClientInfo {
+    /// Name, e.g. `QIP`.
+    pub name: String,
+    /// Version, when known.
+    pub version: Option<String>,
+}
+
+/// A client this one can present as.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ClientProfileInfo {
+    /// Key for [`ConnectOptions::client_profile`].
+    pub key: String,
+    /// Name others see.
+    pub name: String,
+}
+
+/// Clients this one can present as.
+#[uniffi::export]
+pub fn client_profiles() -> Vec<ClientProfileInfo> {
+    sdk::KnownClient::ALL
+        .into_iter()
+        .map(|c| ClientProfileInfo {
+            key: c.key().to_owned(),
+            name: c.name().to_owned(),
+        })
+        .collect()
+}
+
+/// Every extended status (mood), by id.
+#[uniffi::export]
+pub fn x_statuses() -> Vec<XStatusInfo> {
+    sdk::XStatus::all().map(Into::into).collect()
+}
+
+fn x_status(id: u8) -> Result<sdk::XStatus> {
+    sdk::XStatus::new(id).ok_or_else(|| SdkError::InvalidArgument {
+        message: "x_status id must be 0 to 35".into(),
+    })
 }
 
 impl From<sdk::Presence> for PresenceInfo {
@@ -288,6 +377,9 @@ impl From<sdk::Presence> for PresenceInfo {
                 idle_seconds: None,
                 online_since: None,
                 avatar: None,
+                status_text: None,
+                x_status: None,
+                client: None,
             },
             sdk::Presence::Online(info) => Self {
                 online: true,
@@ -295,6 +387,12 @@ impl From<sdk::Presence> for PresenceInfo {
                 idle_seconds: info.idle.map(|d| d.as_secs()),
                 online_since: info.online_since.and_then(unix_secs),
                 avatar: info.avatar.map(Into::into),
+                status_text: info.status_text,
+                x_status: info.x_status.map(Into::into),
+                client: info.client.map(|c| ClientInfo {
+                    name: c.name,
+                    version: c.version,
+                }),
             },
         }
     }
@@ -885,6 +983,19 @@ impl JimmClient {
                 ..sdk::ClientIdentity::default()
             });
         }
+        if let Some(key) = options.client_profile {
+            let preset =
+                sdk::KnownClient::from_key(&key).ok_or_else(|| SdkError::InvalidArgument {
+                    message: format!("unknown client_profile {key:?}"),
+                })?;
+            config = config.with_profile(preset.profile());
+        }
+        config = config
+            .with_status_text(options.status_text)
+            .with_x_status(options.x_status.map(x_status).transpose()?);
+        if let Some(cache) = options.roster_cache {
+            config = config.with_roster_cache(&cache);
+        }
         if !options.auto_reconnect {
             config = config.with_reconnect(sdk::ReconnectPolicy::disabled());
         }
@@ -927,6 +1038,23 @@ impl JimmClient {
     /// Changes own status.
     pub async fn set_status(&self, status: OnlineStatus) -> Result<()> {
         Ok(self.inner.set_status(status.into()).await?)
+    }
+
+    /// Sets the status text; empty clears it. At most 251 bytes of UTF-8.
+    pub async fn set_status_text(&self, text: String) -> Result<()> {
+        Ok(self.inner.set_status_text(text).await?)
+    }
+
+    /// Sets the extended status (mood) by id, 0 to 35; `None` clears it.
+    pub async fn set_x_status(&self, id: Option<u8>) -> Result<()> {
+        let x = id.map(x_status).transpose()?;
+        Ok(self.inner.set_x_status(x).await?)
+    }
+
+    /// The contact list as bytes to keep for the next run; pass them as
+    /// [`ConnectOptions::roster_cache`].
+    pub async fn roster_cache(&self) -> Result<Vec<u8>> {
+        Ok(self.inner.roster().await?.to_cache())
     }
 
     /// Reports idle time; 0 clears it.

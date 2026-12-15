@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use oscar_client::{
     AddContactOutcome, BasicInfo, Client, Config, Credentials, Error, Event, Events, ListKind,
-    LoginFailureCode, MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy, SearchQuery,
-    Status, TypingState, Uin, WorkInfo,
+    LoginFailureCode, MAX_STATUS_TEXT_BYTES, MessageKind, MoreInfo, Presence, PrivacyMode,
+    ReconnectPolicy, Roster, SearchQuery, Status, TypingState, Uin, WorkInfo, XStatus,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -399,6 +399,67 @@ async fn change_password() {
     carol.disconnect().await.unwrap();
 }
 
+/// A cached contact list is used when the server says the list did not
+/// change, and ignored when it did.
+///
+/// It signs on 4 times; with the other tests that is more than the 10
+/// sign-ons a minute the server allows, so `scripts/check.sh` runs it on a
+/// server of its own.
+#[tokio::test]
+async fn roster_cache() {
+    let (server, _serial) = skip_without_server!();
+    let login_cached = |cache: &[u8]| {
+        Client::connect(
+            config(&server).with_roster_cache(cache),
+            Credentials::new(uin(100_003), "pw100003"),
+        )
+    };
+    let (carol, _events) = login(&server, 100_003, "pw100003").await;
+    let group = carol.add_group("Кэш").await.expect("add group");
+    carol.disconnect().await.unwrap();
+
+    // a fresh sign-on gives the time of the last change
+    let (carol, mut events) = login(&server, 100_003, "pw100003").await;
+    let fresh: Roster = loaded_roster(&mut events).await;
+    assert_ne!(fresh.last_update(), 0);
+    carol.disconnect().await.unwrap();
+
+    // a cache whose group was renamed locally: if sign-on shows the local
+    // name, the list was not downloaded again
+    let cache = fresh.to_cache();
+    let tampered = replace(&cache, "Кэш".as_bytes(), "Хэш".as_bytes());
+    let (carol, mut events) = login_cached(&tampered).await.expect("login");
+    let used = loaded_roster(&mut events).await;
+    assert!(used.groups().iter().any(|g| g.name == "Хэш"), "{used:?}");
+
+    // after a change on the server the cache is ignored
+    carol.remove_group(group).await.expect("remove group");
+    carol.disconnect().await.unwrap();
+    let (carol, mut events) = login_cached(&cache).await.expect("login");
+    let fetched = loaded_roster(&mut events).await;
+    assert!(
+        !fetched.groups().iter().any(|g| g.name.ends_with("эш")),
+        "{fetched:?}"
+    );
+    carol.disconnect().await.unwrap();
+}
+
+async fn loaded_roster(events: &mut Events) -> Roster {
+    wait_for(events, "roster", |e| match e {
+        Event::RosterLoaded(r) => Some(r),
+        _ => None,
+    })
+    .await
+}
+
+fn replace(haystack: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = haystack
+        .windows(from.len())
+        .position(|w| w == from)
+        .expect("text in cache");
+    [&haystack[..at], to, &haystack[at + from.len()..]].concat()
+}
+
 /// Cases `full_scenario` leaves out: the other searches, the remaining profile
 /// sections, idle, invisibility and the smaller authorization calls. Runs as
 /// carol (100003) so it does not disturb alice's contact list.
@@ -519,6 +580,48 @@ async fn extra_cases() {
     })
     .await;
     bob.set_idle(Duration::ZERO).await.expect("not idle");
+
+    // -- status text, mood and client -----------------------------------------
+    bob.set_status_text("на море 🌊")
+        .await
+        .expect("status text");
+    wait_for(&mut carol_events, "bob's status text", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.status_text.as_deref() == Some("на море 🌊") => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let music = XStatus::new(10).unwrap();
+    bob.set_x_status(Some(music)).await.expect("x-status");
+    let info = wait_for(&mut carol_events, "bob's mood", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.x_status == Some(music) => Some(info),
+        _ => None,
+    })
+    .await;
+    // the SDK presents itself as Jimm unless told otherwise
+    assert_eq!(info.client.map(|c| c.name).as_deref(), Some("Jimm"));
+    assert!(matches!(
+        bob.set_status_text("x".repeat(MAX_STATUS_TEXT_BYTES + 1))
+            .await,
+        Err(Error::InvalidArgument(_))
+    ));
+    bob.set_x_status(None).await.expect("clear x-status");
+    bob.set_status_text("").await.expect("clear status text");
+    wait_for(&mut carol_events, "bob's status cleared", |e| match e {
+        Event::PresenceChanged {
+            uin,
+            presence: Presence::Online(info),
+        } if uin == bob_uin && info.status_text.is_none() && info.x_status.is_none() => Some(()),
+        _ => None,
+    })
+    .await;
 
     bob.set_status(Status::Invisible).await.expect("invisible");
     wait_for(&mut carol_events, "bob hidden", |e| match e {

@@ -86,6 +86,20 @@ public final class JimmClient implements AutoCloseable {
         return NativeLib.api().jimm_version();
     }
 
+    /** Clients this one can present as: maps with {@code key} and {@code name}. */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> clientProfiles() {
+        return (List<Map<String, Object>>) NativeLib.reply(
+                NativeLib.api().jimm_call(0, "client_profiles", "{}"));
+    }
+
+    /** Every mood, by id: maps with {@code id} and {@code label}. */
+    @SuppressWarnings("unchecked")
+    public static List<Map<String, Object>> xStatuses() {
+        return (List<Map<String, Object>>) NativeLib.reply(
+                NativeLib.api().jimm_call(0, "x_statuses", "{}"));
+    }
+
     /**
      * Signs on and blocks until the contact list is loaded.
      *
@@ -189,6 +203,24 @@ public final class JimmClient implements AutoCloseable {
     /** Changes the online status. */
     public void setStatus(Status status) {
         call("set_status", args("status", status));
+    }
+
+    /** Sets the status text others see; empty clears it. At most 251 bytes of UTF-8. */
+    public void setStatusText(String text) {
+        call("set_status_text", args("text", text));
+    }
+
+    /** Sets the mood by id, 0 to 35; null clears it. */
+    public void setXStatus(Integer id) {
+        call("set_x_status", args("id", id));
+    }
+
+    /**
+     * The contact list as bytes to keep for the next run; pass them to
+     * {@link Options#rosterCache(byte[])}.
+     */
+    public byte[] rosterCache() {
+        return Base64.getDecoder().decode((String) call("roster_cache", null));
     }
 
     /** Reports idle time; 0 clears it. */

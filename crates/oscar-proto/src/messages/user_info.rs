@@ -1,8 +1,10 @@
 //! The user info block that travels with presence and own-info updates.
 
 use crate::buf::Reader;
+use crate::consts::bart;
 use crate::consts::user_info as ui;
 use crate::error::Result;
+use crate::identity::{self, Capability, ClientInfo, DcInfo, XStatus};
 use crate::messages::bart::BartId;
 use crate::status::Status;
 use crate::tlv::TlvList;
@@ -66,11 +68,84 @@ impl UserInfo {
             .unwrap_or_default()
     }
 
-    /// Capability UUIDs.
-    pub fn capabilities(&self) -> Vec<[u8; 16]> {
-        self.tlvs
+    /// Capability UUIDs, full ones and expanded short ones.
+    pub fn capabilities(&self) -> Vec<Capability> {
+        let mut caps = self
+            .tlvs
             .get(ui::OSCAR_CAPS)
             .map(|b| b.as_chunks::<16>().0.to_vec())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(short) = self.tlvs.get(ui::SHORT_CAPS) {
+            caps.extend(identity::expand_short_caps(short));
+        }
+        caps
+    }
+
+    /// Direct-connection info, if sent.
+    pub fn dc_info(&self) -> Option<DcInfo> {
+        self.tlvs.get(ui::DC_INFO).and_then(DcInfo::decode)
+    }
+
+    /// The client, guessed from capabilities and direct-connection info.
+    pub fn client(&self) -> Option<ClientInfo> {
+        identity::detect(&self.capabilities(), self.dc_info().as_ref())
+    }
+
+    /// The extended status (mood), if any.
+    pub fn x_status(&self) -> Option<XStatus> {
+        XStatus::detect(&self.capabilities())
+    }
+
+    /// The status text: `None` if not set or empty.
+    pub fn status_text(&self) -> Option<String> {
+        self.bart_ids()
+            .iter()
+            .find(|id| id.kind == bart::TYPE_STATUS_STR && id.flags & bart::FLAG_DATA != 0)
+            .and_then(|id| {
+                let mut r = Reader::new(&id.hash);
+                r.u16_be_prefixed()
+                    .ok()
+                    .map(|t| String::from_utf8_lossy(t).into_owned())
+            })
+            .filter(|t| !t.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::buf::Writer;
+    use crate::identity::{KnownClient, caps};
+    use crate::tlv::Tlv;
+
+    #[test]
+    fn reads_status_text_client_and_mood() {
+        let qip = KnownClient::Qip2005.profile();
+        let music = XStatus::new(10).unwrap();
+        let mut all_caps = vec![caps::UTF8_MESSAGES, music.capability()];
+        all_caps.extend(&qip.capabilities);
+
+        let mut status = Writer::new();
+        status.u16_be_prefixed("на море 🌊".as_bytes()).u16_be(0);
+        let mut bart = Writer::new();
+        BartId {
+            kind: bart::TYPE_STATUS_STR,
+            flags: bart::FLAG_DATA,
+            hash: status.into_vec(),
+        }
+        .encode(&mut bart);
+
+        let mut tlvs = TlvList::new();
+        tlvs.push(Tlv::new(ui::OSCAR_CAPS, all_caps.concat()))
+            .push(Tlv::new(ui::DC_INFO, qip.dc_info.encode()))
+            .push(Tlv::new(ui::BART_INFO, bart.into_vec()));
+        let info = UserInfo {
+            screen_name: "100002".into(),
+            warning_level: 0,
+            tlvs,
+        };
+        assert_eq!(info.status_text().as_deref(), Some("на море 🌊"));
+        assert_eq!(info.x_status(), Some(music));
+        assert_eq!(info.client().map(|c| c.name).as_deref(), Some("QIP"));
     }
 }

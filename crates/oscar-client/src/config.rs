@@ -1,10 +1,13 @@
 use core::fmt;
 use std::time::Duration;
 
+#[cfg(doc)]
+use oscar_proto::identity::KnownClient;
+use oscar_proto::identity::{ClientProfile, XStatus};
 use oscar_proto::messages::auth::ClientIdentity;
 use oscar_proto::{LegacyCharset, Status};
 
-use crate::domain::Uin;
+use crate::domain::{Roster, Uin};
 
 /// Connection settings. Start from [`Config::new`] and adjust with the
 /// `with_*` methods.
@@ -47,6 +50,15 @@ pub struct Config {
     /// Allow [`crate::Client::change_password`] without TLS. The new
     /// password then crosses the network in clear text.
     pub allow_password_change_without_tls: bool,
+    /// What the client tells others about itself; [`KnownClient::Jimm`]
+    /// by default.
+    pub profile: ClientProfile,
+    /// Status text set at sign-on.
+    pub initial_status_text: String,
+    /// Extended status (mood) set at sign-on.
+    pub initial_x_status: Option<XStatus>,
+    /// Contact list kept from an earlier run, see [`Roster::to_cache`].
+    pub roster_cache: Option<Roster>,
 }
 
 impl Config {
@@ -66,7 +78,43 @@ impl Config {
             fetch_offline_messages: true,
             reconnect: ReconnectPolicy::default(),
             allow_password_change_without_tls: false,
+            profile: ClientProfile::default(),
+            initial_status_text: String::new(),
+            initial_x_status: None,
+            roster_cache: None,
         }
+    }
+
+    /// Presents this client as `profile`: others see its capabilities
+    /// and fingerprints. See [`KnownClient::profile`] for presets.
+    #[must_use]
+    pub fn with_profile(mut self, profile: ClientProfile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// Sets the status text shown from sign-on on.
+    #[must_use]
+    pub fn with_status_text(mut self, text: impl Into<String>) -> Self {
+        self.initial_status_text = text.into();
+        self
+    }
+
+    /// Sets the extended status (mood) shown from sign-on on.
+    #[must_use]
+    pub const fn with_x_status(mut self, x_status: Option<XStatus>) -> Self {
+        self.initial_x_status = x_status;
+        self
+    }
+
+    /// Gives the contact list saved by [`Roster::to_cache`] in an earlier
+    /// run. If the server says the list has not changed since, sign-on uses
+    /// it instead of downloading the list again. A damaged cache is
+    /// ignored.
+    #[must_use]
+    pub fn with_roster_cache(mut self, cache: &[u8]) -> Self {
+        self.roster_cache = Roster::from_cache(cache);
+        self
     }
 
     /// Enables or disables TLS.

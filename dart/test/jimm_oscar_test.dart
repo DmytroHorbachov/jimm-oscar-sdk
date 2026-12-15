@@ -46,9 +46,18 @@ void main() {
   test('live', () async {
     expect(await JimmOscar.version(), matches(RegExp(r'^\d+\.\d+\.\d+')));
 
+    final profiles = await JimmOscar.clientProfiles();
+    expect(profiles.first['key'], 'jimm');
+    final moods = await JimmOscar.xStatuses();
+    expect([moods.length, moods[10]['label']], [36, 'Listening to music']);
+    Matcher kind(ErrorKind k) => throwsA(isA<OscarException>().having((e) => e.kind, 'kind', k));
+    await expectLater(
+        JimmClient.connect(host, port, 100002, 'pw100002', const ConnectOptions(clientProfile: 'nope')),
+        kind(ErrorKind.invalidArgument));
+
     final alice = await JimmClient.connect(host, port, 100001, 'pw100001');
-    final bob =
-        await JimmClient.connect(host, port, 100002, 'pw100002', const ConnectOptions(initialStatus: Status.away));
+    final bob = await JimmClient.connect(host, port, 100002, 'pw100002',
+        const ConnectOptions(initialStatus: Status.away, clientProfile: 'qip_infium', statusText: 'из Dart', xStatus: 5));
     addTearDown(alice.close);
     addTearDown(bob.close);
     expect([alice.uin, bob.uin], [100001, 100002]);
@@ -61,6 +70,11 @@ void main() {
 
     final roster = await alice.roster();
     expect(roster.keys, containsAll(['groups', 'contacts', 'privacy_mode']));
+    final cache = await alice.rosterCache();
+    expect(String.fromCharCodes(cache.take(4)), 'JRC1');
+    await bob.setStatusText('снова из Dart');
+    await bob.setXStatus(null);
+    await expectLater(bob.setXStatus(36), kind(ErrorKind.invalidArgument));
 
     final text = 'Привет из Dart 👋 ${DateTime.now().microsecondsSinceEpoch}';
     await alice.sendMessage(100002, text);
@@ -77,7 +91,6 @@ void main() {
     await alice.updateNotes('Dart test notes');
     expect((await alice.profile(100001))['notes'], 'Dart test notes');
 
-    Matcher kind(ErrorKind k) => throwsA(isA<OscarException>().having((e) => e.kind, 'kind', k));
     await expectLater(alice.removeContact(999999), kind(ErrorKind.notFound));
     await expectLater(alice.sendMessage(0, 'x'), kind(ErrorKind.invalidArgument));
     await expectLater(alice.call('no_such_method'), kind(ErrorKind.invalidArgument));

@@ -81,9 +81,18 @@ public final class LiveTest {
 
         check(JimmClient.nativeVersion().matches("^\\d+\\.\\d+\\.\\d+.*"), "native version " + JimmClient.nativeVersion());
 
+        List<Map<String, Object>> profiles = JimmClient.clientProfiles();
+        check(profiles.size() >= 10 && "jimm".equals(profiles.get(0).get("key")), "client profiles");
+        List<Map<String, Object>> moods = JimmClient.xStatuses();
+        check(moods.size() == 36 && "Listening to music".equals(moods.get(10).get("label")), "x-statuses");
+        throwsKind(ErrorKind.INVALID_ARGUMENT,
+                () -> JimmClient.connect(host, port, 100002, "pw100002", new Options().clientProfile("nope")),
+                "unknown client profile");
+
         try (JimmClient alice = JimmClient.connect(host, port, 100001, "pw100001", null);
              JimmClient bob = JimmClient.connect(host, port, 100002, "pw100002",
-                     new Options().initialStatus(Status.AWAY))) {
+                     new Options().initialStatus(Status.AWAY).clientProfile("miranda")
+                             .statusText("из Java").xStatus(5))) {
             check(alice.uin() == 100001 && bob.uin() == 100002, "both accounts signed on");
 
             Event connected = waitFor(bob, e -> Event.TYPE_CONNECTED.equals(e.type()));
@@ -91,6 +100,11 @@ public final class LiveTest {
 
             Map<String, Object> roster = alice.roster();
             check(roster.containsKey("groups") && roster.containsKey("privacy_mode"), "roster shape");
+            byte[] cache = alice.rosterCache();
+            check(cache.length >= 12 && cache[0] == 'J' && cache[3] == '1', "roster cache");
+            bob.setStatusText("снова из Java");
+            bob.setXStatus(null);
+            throwsKind(ErrorKind.INVALID_ARGUMENT, () -> bob.setXStatus(36), "x-status 36");
 
             String text = "Привет из Java 👋 " + Long.toString(System.nanoTime(), 36);
             alice.sendMessage(100002, text);

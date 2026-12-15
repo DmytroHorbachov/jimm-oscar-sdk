@@ -34,6 +34,7 @@ pub mod charset;
 pub mod consts;
 pub mod error;
 pub mod flap;
+pub mod identity;
 pub mod messages;
 pub mod snac;
 pub mod status;

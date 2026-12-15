@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.3.1
+      ref: v0.4.0
 ```
 
 Android needs the `INTERNET` permission; the plugin's manifest adds it.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.3.1
+      ref: v0.4.0
 ```
 
 and point it to `libjimm_oscar_c` (from the GitHub release or `php/lib/`):
@@ -80,8 +80,12 @@ online and keeps up to 10 000 unread events (then the oldest are dropped and
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
 autoReconnect:, requestTimeout:, fetchOfflineMessages:,
-allowPasswordChangeWithoutTls:)`; null keeps the library default (as in
-[GO.md](GO.md#options)). Use TLS outside a test setup.
+allowPasswordChangeWithoutTls:, clientProfile:, statusText:, xStatus:,
+rosterCache:)`; null keeps the library default (as in
+[GO.md](GO.md#options)). Use TLS outside a test setup. `clientProfile` is a
+`key` from `JimmOscar.clientProfiles()`, `xStatus` an id 0–35 from
+`JimmOscar.xStatuses()`, `rosterCache` what `client.rosterCache()` returned
+in an earlier run.
 
 ## Events
 
@@ -100,8 +104,8 @@ type: [PHP.md](PHP.md#events).
 `removeSelfFrom`, `addToList`, `removeFromList`, `setPrivacyMode`,
 `setAuthRequired`, `searchByUin`, `searchByEmail`, `searchByName`,
 `profile`, `updateBasicInfo`, `updateMoreInfo`, `updateWorkInfo`,
-`updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`, `call`,
-`close`. Descriptions and limits: [PHP.md](PHP.md#methods).
+`updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`,
+`setStatusText`, `setXStatus`, `rosterCache`, `call`, `close`. Descriptions and limits: [PHP.md](PHP.md#methods).
 
 ## Errors
 

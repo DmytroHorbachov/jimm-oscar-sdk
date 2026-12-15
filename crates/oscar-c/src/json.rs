@@ -203,6 +203,32 @@ pub struct Presence {
     pub idle_seconds: Option<u64>,
     pub online_since: Option<u64>,
     pub avatar: Option<Avatar>,
+    pub status_text: Option<String>,
+    pub x_status: Option<XStatus>,
+    pub client: Option<ClientInfo>,
+}
+
+/// Extended status (mood).
+#[derive(Debug, Serialize)]
+pub struct XStatus {
+    pub id: u8,
+    pub label: &'static str,
+}
+
+impl From<sdk::XStatus> for XStatus {
+    fn from(x: sdk::XStatus) -> Self {
+        Self {
+            id: x.id(),
+            label: x.label(),
+        }
+    }
+}
+
+/// The client a contact uses.
+#[derive(Debug, Serialize)]
+pub struct ClientInfo {
+    pub name: String,
+    pub version: Option<String>,
 }
 
 impl From<sdk::Presence> for Presence {
@@ -214,6 +240,12 @@ impl From<sdk::Presence> for Presence {
                 idle_seconds: info.idle.map(|d| d.as_secs()),
                 online_since: info.online_since.and_then(unix_secs),
                 avatar: info.avatar.map(Into::into),
+                status_text: info.status_text,
+                x_status: info.x_status.map(Into::into),
+                client: info.client.map(|c| ClientInfo {
+                    name: c.name,
+                    version: c.version,
+                }),
             },
             sdk::Presence::Offline => Self {
                 online: false,
@@ -221,6 +253,9 @@ impl From<sdk::Presence> for Presence {
                 idle_seconds: None,
                 online_since: None,
                 avatar: None,
+                status_text: None,
+                x_status: None,
+                client: None,
             },
         }
     }

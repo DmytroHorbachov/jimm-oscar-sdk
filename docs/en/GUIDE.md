@@ -68,13 +68,17 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.3.1" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.4.0" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
 | `with_offline_messages(bool)` | on | fetch offline messages after sign-on |
 | `with_reconnect(ReconnectPolicy)` | on, 1 s → 1 min | reconnecting, see [section 12](#12-connection-drops) |
 | `with_password_change_without_tls(bool)` | off | allow `change_password` without TLS |
+| `with_profile(ClientProfile)` | Jimm | which client to present as, see [section 4](#4-status) |
+| `with_status_text(text)` | empty | status text right after sign-on |
+| `with_x_status(Option<XStatus>)` | none | extended status (mood) right after sign-on |
+| `with_roster_cache(&[u8])` | none | contact list from an earlier run, see [section 6](#6-contact-list) |
 
 The password in `Credentials` never reaches logs: `Debug` prints `<redacted>`.
 
@@ -158,7 +162,48 @@ match contact.presence {
 }
 ```
 
-`OnlineInfo` also has `idle` (how long inactive), `online_since` and `avatar`.
+`OnlineInfo` also has `idle` (how long inactive), `online_since`, `avatar`
+and what is described below.
+
+### Status text and x-status
+
+```rust
+use oscar_client::XStatus;
+
+client.set_status_text("at the sea 🌊").await?;         // "" clears it
+client.set_x_status(XStatus::new(10)).await?;            // "Listening to music"; None clears it
+```
+
+The text is up to 251 bytes of UTF-8 (`MAX_STATUS_TEXT_BYTES`); longer gives
+`InvalidArgument`. The x-status is one of 36 mood icons, as in Jimm, QIP and
+Miranda: `XStatus::new(id)` for ids 0 to 35, `XStatus::all()` for the list,
+`label()` for the English name. Both survive reconnects.
+
+For a contact: `info.status_text: Option<String>` and
+`info.x_status: Option<XStatus>`.
+
+### The contact's client
+
+`info.client: Option<ClientInfo>` tells which client the contact uses: `name`
+(`QIP`, `Miranda`, `Jimm`, `ICQ 6`, `Kopete`, …) and `version` when the client
+tells it. It is guessed from capabilities and the "fingerprints" in the
+direct-connection info, by the rules of Jimm. Official clients often say too
+little; then it is `None`. The raw capabilities are in `info.capabilities`.
+
+### Which client to present as
+
+```rust
+use oscar_client::KnownClient;
+
+let config = Config::new("jimm.online", 5190)
+    .with_profile(KnownClient::Qip2005.profile());
+```
+
+By default the SDK presents itself as Jimm. `KnownClient` presets: Jimm,
+Miranda, QIP 2005, QIP Infium, QIP PDA (Symbian and Windows), ICQ 5.1, ICQ 6,
+&RQ, R&Q, Kopete, Mac ICQ, StICQ, VmICQ, mChat; `KnownClient::ALL` lists them,
+`key()` gives a short name (`qip_2005`) for settings. A custom one is
+`ClientProfile { capabilities, dc_info }`.
 
 ## 5. Messages
 
@@ -238,6 +283,23 @@ match client.add_contact(bob, group, None, "Hi, please add me").await? {
 ```
 
 Such a contact has `awaiting_authorization == true` until they answer.
+
+### Contact list cache
+
+To skip downloading the whole list at every sign-on (noticeable traffic on
+mobile), save it and give it back on the next run:
+
+```rust
+// after Event::RosterLoaded, or at any time
+let cache: Vec<u8> = client.roster().await?.to_cache();
+// ... save it to a file, one per account ...
+
+let config = Config::new("jimm.online", 5190).with_roster_cache(&cache);
+```
+
+At sign-on the SDK asks the server whether the list changed since the cache.
+If not, it uses the cache; if so, it downloads the list. A damaged cache is
+ignored. On reconnect the SDK checks its current list the same way by itself.
 
 ## 7. Authorization
 
@@ -372,8 +434,9 @@ By default the SDK reconnects by itself: after 1 s, 2 s, 4 s and so on up to
 Disconnected{Network} → Reconnecting{1, 1s} → Reconnecting{2, 2s} → Connected → RosterLoaded
 ```
 
-After reconnecting the SDK reloads the contact list, restores the status and
-fetches offline messages. While there is no connection, including during a
+After reconnecting the SDK checks the contact list (downloading it only if it
+changed), restores the status, status text and mood, and fetches offline
+messages. While there is no connection, including during a
 sign-on attempt, commands return `Error::NotConnected` right away: show the
 user "no connection" and retry later. If the server answers that there were
 too many logins from this IP, the next attempt waits at least 65 seconds.
@@ -487,7 +550,13 @@ Differences from the Rust API:
 - search is split into three methods: `searchByUin`, `searchByEmail`,
   `searchByName`;
 - `profile(uin)` returns a flat record with every profile field;
-- ignoring is `addToList(PrivacyList.IGNORE, uin)`.
+- ignoring is `addToList(PrivacyList.IGNORE, uin)`;
+- the client profile, status text, x-status and list cache are set in
+  `ConnectOptions` (`clientProfile = "qip_2005"`, `statusText`, `xStatus` as
+  an id 0–35, `rosterCache`); the cache comes from `client.rosterCache()`, the
+  preset and x-status lists from `clientProfiles()` and `xStatuses()`;
+- a contact's `PresenceInfo` has `statusText`, `xStatus` (`id`, `label`) and
+  `client` (`name`, `version`).
 
 ## 15. FAQ
 

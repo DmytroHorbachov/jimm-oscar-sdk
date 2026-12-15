@@ -31,8 +31,9 @@ server. Your app only needs a UI or bot logic, in the language you already use.
 | Sign-on | MD5 login, TLS, automatic reconnect with backoff, status kept across reconnects. Use TLS: without it a recorded login can be cracked offline and the session taken over |
 | Messages | send and receive, UTF-16 and emoji, cp1251 from old clients, server delivery acks, "typing…", auto-replies |
 | Offline | offline messages fetched and deleted after sign-on |
-| Status | Online, Away, N/A, Occupied, DND, Free for chat, Invisible, idle time |
-| Contact list | groups (create, rename, delete), contacts (add, remove, rename, move), aliases |
+| Status | Online, Away, N/A, Occupied, DND, Free for chat, Invisible, idle time; status text and x-status (36 moods), own and contacts' |
+| Clients | tells which client a contact uses (QIP, Miranda, Jimm, ICQ 6, Kopete, …); presents itself as Jimm or one of 15 presets |
+| Contact list | groups (create, rename, delete), contacts (add, remove, rename, move), aliases; cache between runs: an unchanged list is not downloaded again |
 | Authorization | request, reply, "you were added", pre-authorization, remove yourself from someone's list |
 | Privacy | ignore, visible and invisible lists, privacy modes, "authorization required", web aware |
 | Directory | search by UIN, e-mail, name; short and full profiles |
@@ -48,7 +49,7 @@ own text. Keep credentials in the environment, never in code.
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.3.1" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.4.0" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -128,7 +129,7 @@ Guide: [docs/en/PHP.md](docs/en/PHP.md).
 ### Go
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.1
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
 ```
 
 ```go
@@ -171,7 +172,7 @@ Guide: [docs/en/JAVA.md](docs/en/JAVA.md). Example: [`java/examples/EchoBot.java
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.3.1 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.4.0 }
 ```
 
 ```dart

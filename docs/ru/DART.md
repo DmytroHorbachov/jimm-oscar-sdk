@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.3.1
+      ref: v0.4.0
 ```
 
 На Android нужно разрешение `INTERNET`, его добавляет манифест плагина.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.3.1
+      ref: v0.4.0
 ```
 
 и укажите путь к `libjimm_oscar_c` (из релиза на GitHub или из `php/lib/`):
@@ -81,8 +81,12 @@ await client.close();
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
 autoReconnect:, requestTimeout:, fetchOfflineMessages:,
-allowPasswordChangeWithoutTls:)`; `null` оставляет значение библиотеки по
-умолчанию (см. [GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
+allowPasswordChangeWithoutTls:, clientProfile:, statusText:, xStatus:,
+rosterCache:)`; `null` оставляет значение библиотеки по умолчанию (см.
+[GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
+`clientProfile` — `key` из `JimmOscar.clientProfiles()`, `xStatus` — номер
+0–35 из `JimmOscar.xStatuses()`, `rosterCache` — то, что вернул
+`client.rosterCache()` в прошлый запуск.
 
 ## События
 
@@ -101,8 +105,8 @@ allowPasswordChangeWithoutTls:)`; `null` оставляет значение б�
 `removeSelfFrom`, `addToList`, `removeFromList`, `setPrivacyMode`,
 `setAuthRequired`, `searchByUin`, `searchByEmail`, `searchByName`,
 `profile`, `updateBasicInfo`, `updateMoreInfo`, `updateWorkInfo`,
-`updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`, `call`,
-`close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
+`updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`,
+`setStatusText`, `setXStatus`, `rosterCache`, `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
 
 ## Ошибки
 

@@ -1,14 +1,51 @@
 //! Messages from [`crate::Client`] handles to the session actor.
 
 use oscar_proto::Status;
+use oscar_proto::identity::{ClientProfile, XStatus, caps};
 use oscar_proto::messages::Outgoing;
 use oscar_proto::messages::bart::{BartId, DownloadQuery};
 use oscar_proto::messages::icbm::SendMessage;
 use oscar_proto::messages::icq;
+use oscar_proto::messages::locate::SetCapabilities;
 use tokio::sync::oneshot;
 
+use crate::config::Config;
 use crate::domain::{ListKind, PrivacyMode, Roster, Uin};
 use crate::error::{Error, Result};
+
+/// What others see of this user: kept across reconnects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Appearance {
+    pub(crate) status: Status,
+    pub(crate) status_text: String,
+    pub(crate) x_status: Option<XStatus>,
+}
+
+impl Appearance {
+    pub(crate) fn initial(config: &Config) -> Self {
+        Self {
+            status: config.initial_status,
+            status_text: config.initial_status_text.clone(),
+            x_status: config.initial_x_status,
+        }
+    }
+
+    /// Capabilities to announce: UTF-8 (without it the server downgrades
+    /// incoming text), the profile's, and the mood.
+    pub(crate) fn capabilities(&self, profile: &ClientProfile) -> SetCapabilities {
+        let mut capabilities = vec![caps::UTF8_MESSAGES];
+        for c in profile
+            .capabilities
+            .iter()
+            .chain(self.x_status.map(XStatus::capability).as_ref())
+        {
+            if !capabilities.contains(c) {
+                capabilities.push(*c);
+            }
+        }
+        SetCapabilities { capabilities }
+    }
+}
 
 /// Where the actor sends the result of a command.
 pub(crate) type Reply<T> = oneshot::Sender<Result<T>>;
@@ -72,6 +109,8 @@ pub(crate) enum Command {
     Send(Outbound, Reply<()>),
     SendMessage(SendMessage, Reply<()>),
     SetStatus(Status, Reply<()>),
+    SetStatusText(String, Reply<()>),
+    SetXStatus(Option<XStatus>, Reply<()>),
     Feedbag(FeedbagOp, Reply<FeedbagOutcome>),
     Icq(Box<icq::Request>, Reply<Vec<icq::ReplyKind>>),
     BartUpload {
@@ -90,7 +129,11 @@ impl Command {
         match self {
             // a disconnect is carried out whether or not anyone waits
             Self::Disconnect(_) => false,
-            Self::Send(_, r) | Self::SendMessage(_, r) | Self::SetStatus(_, r) => r.is_closed(),
+            Self::Send(_, r)
+            | Self::SendMessage(_, r)
+            | Self::SetStatus(_, r)
+            | Self::SetStatusText(_, r)
+            | Self::SetXStatus(_, r) => r.is_closed(),
             Self::Feedbag(_, r) => r.is_closed(),
             Self::Icq(_, r) => r.is_closed(),
             Self::BartUpload { reply, .. } => reply.is_closed(),
@@ -106,6 +149,8 @@ impl Command {
             Self::Send(_, r)
             | Self::SendMessage(_, r)
             | Self::SetStatus(_, r)
+            | Self::SetStatusText(_, r)
+            | Self::SetXStatus(_, r)
             | Self::Disconnect(r) => {
                 let _ = r.send(Err(error()));
             }

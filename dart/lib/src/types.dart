@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// An online status.
 enum Status {
   online('online'),
@@ -60,6 +62,10 @@ class ConnectOptions {
     this.requestTimeout,
     this.fetchOfflineMessages,
     this.allowPasswordChangeWithoutTls,
+    this.clientProfile,
+    this.statusText,
+    this.xStatus,
+    this.rosterCache,
   });
 
   final bool? tls;
@@ -76,6 +82,20 @@ class ConnectOptions {
   /// clear text.
   final bool? allowPasswordChangeWithoutTls;
 
+  /// Client to present as: a key from [JimmOscar.clientProfiles], such as
+  /// `qip_2005`. Default: Jimm.
+  final String? clientProfile;
+
+  /// Status text from sign-on on.
+  final String? statusText;
+
+  /// Mood id (0 to 35) from sign-on on.
+  final int? xStatus;
+
+  /// What [JimmClient.rosterCache] returned in an earlier run. If the
+  /// contact list has not changed since, sign-on does not download it again.
+  final List<int>? rosterCache;
+
   Map<String, Object?> toJson() => {
         if (tls != null) 'tls': tls,
         if (initialStatus != null) 'initial_status': initialStatus!.wire,
@@ -85,6 +105,10 @@ class ConnectOptions {
         if (requestTimeout != null) 'request_timeout_ms': requestTimeout!.inMilliseconds,
         if (fetchOfflineMessages != null) 'fetch_offline_messages': fetchOfflineMessages,
         if (allowPasswordChangeWithoutTls != null) 'allow_password_change_without_tls': allowPasswordChangeWithoutTls,
+        if (clientProfile != null) 'client_profile': clientProfile,
+        if (statusText != null) 'status_text': statusText,
+        if (xStatus != null) 'x_status': xStatus,
+        if (rosterCache != null) 'roster_cache': base64Encode(rosterCache!),
       };
 }
 

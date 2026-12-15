@@ -61,7 +61,23 @@ func TestLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer alice.Close()
-	bob, err := Connect(host, uint16(port), 100002, "pw100002", &Options{InitialStatus: StatusAway})
+	profiles, err := ClientProfiles()
+	if err != nil || len(profiles) < 10 || profiles[0].Key != "jimm" {
+		t.Fatalf("client profiles %v: %v", profiles, err)
+	}
+	moods, err := XStatuses()
+	if err != nil || len(moods) != 36 || moods[10].Label != "Listening to music" {
+		t.Fatalf("x-statuses %v: %v", moods, err)
+	}
+	if _, err := Connect(host, uint16(port), 100002, "pw100002", &Options{ClientProfile: "nope"}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("unknown profile: %v", err)
+	}
+	bob, err := Connect(host, uint16(port), 100002, "pw100002", &Options{
+		InitialStatus: StatusAway,
+		ClientProfile: "qip_2005",
+		StatusText:    "из Go",
+		XStatus:       Int(5),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +107,18 @@ func TestLive(t *testing.T) {
 	roster, err := alice.Roster()
 	if err != nil || roster.PrivacyMode == "" {
 		t.Fatalf("roster %+v: %v", roster, err)
+	}
+	if cache, err := alice.RosterCache(); err != nil || len(cache) < 12 || string(cache[:4]) != "JRC1" {
+		t.Fatalf("roster cache %q: %v", cache, err)
+	}
+	if err := bob.SetStatusText("снова из Go"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.SetXStatus(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.SetXStatus(Int(36)); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("x-status 36: %v", err)
 	}
 
 	text := "Привет из Go 👋 " + strconv.FormatInt(time.Now().UnixNano(), 36)

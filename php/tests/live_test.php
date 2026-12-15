@@ -72,8 +72,19 @@ function waitFor(Client $c, callable $match, int $seconds = 10): ?array
 
 check(preg_match('/^\d+\.\d+\.\d+/', Native::version()) === 1, 'native version ' . Native::version());
 
+$profiles = Client::clientProfiles();
+check(count($profiles) >= 10 && $profiles[0]['key'] === 'jimm', 'client profiles');
+$moods = Client::xStatuses();
+check(count($moods) === 36 && $moods[10]['label'] === 'Listening to music', 'x-statuses');
+throws(InvalidArgumentException::class, fn () => Client::connect($host, $port, 100002, 'pw100002', ['client_profile' => 'nope']), 'unknown client profile');
+
 $alice = Client::connect($host, $port, 100001, 'pw100001');
-$bob = Client::connect($host, $port, '100002', 'pw100002', ['initial_status' => Status::Away]);
+$bob = Client::connect($host, $port, '100002', 'pw100002', [
+    'initial_status' => Status::Away,
+    'client_profile' => 'icq_6',
+    'status_text' => 'из PHP',
+    'x_status' => 5,
+]);
 check($alice->uin() === 100001 && $bob->uin() === 100002, 'both accounts signed on');
 
 $connected = waitFor($bob, fn ($e) => $e['type'] === 'connected');
@@ -81,6 +92,10 @@ check($connected !== null && $connected['status'] === 'away', 'connected event w
 
 $roster = $alice->roster();
 check(isset($roster['groups'], $roster['contacts'], $roster['privacy_mode']), 'roster shape');
+check(str_starts_with($alice->rosterCache(), 'JRC1'), 'roster cache');
+$bob->setStatusText('снова из PHP');
+$bob->setXStatus(null);
+throws(InvalidArgumentException::class, fn () => $bob->setXStatus(36), 'x-status 36');
 
 $text = 'Привет из PHP 👋 ' . bin2hex(random_bytes(4));
 $alice->sendMessage(100002, $text);

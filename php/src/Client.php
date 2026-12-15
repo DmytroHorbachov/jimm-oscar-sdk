@@ -51,7 +51,14 @@ final class Client
      *     request_timeout_ms?: int,
      *     fetch_offline_messages?: bool,
      *     allow_password_change_without_tls?: bool,
-     * } $options
+     *     client_profile?: string,
+     *     status_text?: string,
+     *     x_status?: int,
+     *     roster_cache?: string,
+     * } $options client_profile is a key from clientProfiles(), e.g.
+     *     'qip_2005' (default: Jimm); x_status is a mood id, 0 to 35;
+     *     roster_cache is what rosterCache() returned in an earlier run: if
+     *     the contact list has not changed since, it is not downloaded again
      */
     public static function connect(
         string $host,
@@ -63,6 +70,9 @@ final class Client
         if (($options['initial_status'] ?? null) instanceof Status) {
             $options['initial_status'] = $options['initial_status']->value;
         }
+        if (isset($options['roster_cache'])) {
+            $options['roster_cache'] = base64_encode($options['roster_cache']);
+        }
         $reply = Native::connect([
             'host' => $host,
             'port' => $port,
@@ -71,6 +81,26 @@ final class Client
         ] + $options);
 
         return new self($reply['handle'], $reply['uin']);
+    }
+
+    /**
+     * Clients to present as.
+     *
+     * @return list<array{key: string, name: string}>
+     */
+    public static function clientProfiles(): array
+    {
+        return Native::call(0, 'client_profiles');
+    }
+
+    /**
+     * Every mood, by id.
+     *
+     * @return list<array{id: int, label: string}>
+     */
+    public static function xStatuses(): array
+    {
+        return Native::call(0, 'x_statuses');
     }
 
     /** Signs off when the object goes away. */
@@ -148,13 +178,31 @@ final class Client
         $this->call('set_status', ['status' => $status->value]);
     }
 
+    /** Sets the status text others see; '' clears it. At most 251 bytes of UTF-8. */
+    public function setStatusText(string $text): void
+    {
+        $this->call('set_status_text', ['text' => $text]);
+    }
+
+    /** Sets the mood by id, 0 to 35; null clears it. */
+    public function setXStatus(?int $id): void
+    {
+        $this->call('set_x_status', ['id' => $id]);
+    }
+
+    /** The contact list as bytes to keep for the next run; see the roster_cache option. */
+    public function rosterCache(): string
+    {
+        return base64_decode($this->call('roster_cache'), true);
+    }
+
     /** Reports idle time; 0 clears it. */
     public function setIdle(int $seconds): void
     {
         $this->call('set_idle', ['seconds' => $seconds]);
     }
 
-    /** Sends a text message, up to about 500 bytes of UTF-8. */
+    /** Sends a text message: up to 8000 bytes as encoded on the wire. */
     public function sendMessage(int $to, string $text): void
     {
         $this->call('send_message', ['to' => $to, 'text' => $text]);

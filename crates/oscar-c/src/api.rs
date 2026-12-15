@@ -111,6 +111,13 @@ struct ConnectOptions {
     fetch_offline_messages: bool,
     #[serde(default)]
     allow_password_change_without_tls: bool,
+    /// Preset key, see `KnownClient::key`.
+    client_profile: Option<String>,
+    #[serde(default)]
+    status_text: String,
+    x_status: Option<u8>,
+    /// Base64 of `roster_cache` from an earlier run.
+    roster_cache: Option<String>,
 }
 
 /// Signs on and registers the client. Returns `{"handle": n, "uin": n}`.
@@ -137,6 +144,17 @@ pub fn connect(options: &str) -> Result<Value> {
             name,
             ..sdk::ClientIdentity::default()
         });
+    }
+    if let Some(key) = o.client_profile {
+        let preset = sdk::KnownClient::from_key(&key)
+            .ok_or_else(|| ApiError::invalid("unknown client_profile"))?;
+        config = config.with_profile(preset.profile());
+    }
+    config = config
+        .with_status_text(o.status_text)
+        .with_x_status(o.x_status.map(x_status).transpose()?);
+    if let Some(cache) = o.roster_cache {
+        config = config.with_roster_cache(&json::decode_bytes(&cache)?);
     }
     if !o.auto_reconnect {
         config = config.with_reconnect(sdk::ReconnectPolicy::disabled());
@@ -232,6 +250,20 @@ struct UinArg {
 #[derive(Deserialize)]
 struct StatusArgs {
     status: json::Status,
+}
+
+#[derive(Deserialize)]
+struct StatusTextArgs {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct XStatusArgs {
+    id: Option<u8>,
+}
+
+fn x_status(id: u8) -> Result<sdk::XStatus> {
+    sdk::XStatus::new(id).ok_or_else(|| ApiError::invalid("x_status id must be 0 to 35"))
 }
 
 #[derive(Deserialize)]
@@ -362,9 +394,30 @@ fn to_value(value: impl serde::Serialize) -> Result<Value> {
 }
 
 /// Runs one client method. `args` is a JSON object; see `docs/en/PHP.md`.
+///
+/// Handle 0 runs the methods that need no connection: `client_profiles`
+/// and `x_statuses`.
 pub fn call(handle: u64, method: &str, args: &str) -> Result<Value> {
+    if handle == 0 {
+        return static_call(method);
+    }
     let session = session(handle)?;
     RUNTIME.block_on(dispatch(&session.client, method, args))
+}
+
+fn static_call(method: &str) -> Result<Value> {
+    Ok(match method {
+        "client_profiles" => sdk::KnownClient::ALL
+            .into_iter()
+            .map(|c| json!({ "key": c.key(), "name": c.name() }))
+            .collect(),
+        "x_statuses" => to_value(
+            sdk::XStatus::all()
+                .map(json::XStatus::from)
+                .collect::<Vec<_>>(),
+        )?,
+        _ => return Err(ApiError::invalid("unknown method for handle 0")),
+    })
 }
 
 // One flat table of methods reads better than splitting it up.
@@ -376,6 +429,16 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
         "set_status" => {
             let a: StatusArgs = parse(args)?;
             c.set_status(a.status.into()).await?;
+            done
+        }
+        "set_status_text" => {
+            let a: StatusTextArgs = parse(args)?;
+            c.set_status_text(a.text).await?;
+            done
+        }
+        "set_x_status" => {
+            let a: XStatusArgs = parse(args)?;
+            c.set_x_status(a.id.map(x_status).transpose()?).await?;
             done
         }
         "set_idle" => {
@@ -394,6 +457,7 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
             done
         }
         "roster" => to_value(json::Roster::from(&c.roster().await?))?,
+        "roster_cache" => json!(json::encode_bytes(&c.roster().await?.to_cache())),
         "add_contact" => {
             let a: AddContactArgs = parse(args)?;
             let outcome = c

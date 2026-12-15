@@ -145,9 +145,28 @@ type u16, seq u16, then for meta requests a subtype u16 and the body.
 - Offline messages: request `0x3C`, each message `0x41`, end `0x42`, delete
   `0x3E`.
 
+`0x13/0x05` (query if modified) carries the time of the client's copy and its
+item count. open-oscar-server answers "not modified" (`0x13/0x0F`, with its
+own time and count) only if its time is strictly before the given one, so
+the SDK asks with one second added and then checks that the time and count
+in the answer match the cache.
+
 ## Avatars (BART)
 
 open-oscar-server accepts avatar uploads and downloads over the main BOS
 connection; no separate service is needed. Upload is `0x10/0x02`, download
 `0x10/0x04`. After an upload the SDK stores the hash in the feedbag (class
 `0x14`, name `"1"`), and the server sends it to contacts.
+
+## Status text, x-status and client
+
+- Status text is a BART id of type `0x0002`, flags `0x04`, whose data is a
+  u16-length UTF-8 text and an empty u16-length list; it goes in TLV `0x1D`
+  of `0x01/0x1E`. The server keeps up to 251 bytes and passes it to contacts
+  in user info TLV `0x1D`.
+- An x-status is one of 36 capability UUIDs (Locate `0x02/0x04`, TLV `0x05`);
+  the server passes capabilities on in TLV `0x0D`.
+- Clients are told apart by capabilities (TLV `0x0D`, short ones in TLV
+  `0x19`) and by the fingerprints in direct-connection info (TLV `0x0C`:
+  protocol version at bytes 9–10, three u32 at bytes 23, 27 and 31). The SDK
+  sends its preset's DC info in `0x01/0x1E` at sign-on.

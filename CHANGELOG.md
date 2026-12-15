@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 — 2026-12-15
+
+For messenger apps: what the user sees in the contact list.
+
+- Status text: `set_status_text` (up to 251 bytes of UTF-8), and a contact's
+  text in `OnlineInfo::status_text`. Kept across reconnects.
+- X-status (36 mood icons, as in Jimm, QIP and Miranda): `XStatus`,
+  `set_x_status`, `OnlineInfo::x_status`. Kept across reconnects.
+- The contact's client: `OnlineInfo::client` (`name`, `version`), guessed from
+  capabilities, short capabilities and direct-connection fingerprints by the
+  rules of Jimm. `OnlineInfo::capabilities` has the raw list.
+- Which client to present as: `Config::with_profile`, presets in
+  `KnownClient` (Jimm by default, Miranda, QIP 2005, QIP Infium, ICQ 6, …).
+  The SDK now sends direct-connection info with the preset's fingerprints.
+- Contact list cache: `Roster::to_cache` and `Config::with_roster_cache`.
+  Sign-on asks the server whether the list changed (`0x13/0x05`) and skips
+  the download if not; reconnects do the same with the current list.
+- `Config::with_status_text` and `with_x_status` set both from sign-on on.
+- C/JSON API: options `client_profile`, `status_text`, `x_status`,
+  `roster_cache`; methods `set_status_text`, `set_x_status`, `roster_cache`;
+  `jimm_call(0, "client_profiles" | "x_statuses")` work without a connection.
+  `presence` has `status_text`, `x_status`, `client`.
+- PHP, Go, Java, Dart, Kotlin, Swift and Python get the same.
+- `OnlineInfo` is now `#[non_exhaustive]`; `Incoming::FeedbagNotModified`
+  carries `last_update` and `count`; `SetStatus` has a `dc_info` field.
+
 ## 0.3.1 — 2026-12-15
 
 - `change_password`: when the server explicitly refuses the change, the new

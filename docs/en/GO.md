@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.1
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.4.0
 ```
 
 The library is looked for in this order:
@@ -80,6 +80,10 @@ loaded, `Load` with another path returns `ErrInvalidArgument`.
 | `RequestTimeoutMs` | `20000` | how long to wait for a server answer; at least 100 |
 | `FetchOfflineMessages` | `true` | download offline messages after sign-on |
 | `AllowPasswordChangeWithoutTLS` | `false` | let `ChangePassword` run without TLS, sending the new password in clear text |
+| `ClientProfile` | Jimm | which client to present as: a `Key` from `jimmoscar.ClientProfiles()`, e.g. `qip_2005` |
+| `StatusText` | empty | status text after sign-on |
+| `XStatus` | none | mood id 0–35 after sign-on; set with `jimmoscar.Int(10)`; list: `jimmoscar.XStatuses()` |
+| `RosterCache` | none | `Client.RosterCache()` from an earlier run: an unchanged contact list is not downloaded again |
 
 Use TLS outside a test setup: without it a recorded login can be cracked
 offline and the session taken over ([PHP.md](PHP.md#connecting)).
@@ -102,6 +106,8 @@ one of the `Event*` constants. The fields per type are the same as in
 |---|---|
 | `UIN() uint32` | own UIN |
 | `SetStatus(Status)`, `SetIdle(seconds)` | presence |
+| `SetStatusText(text)`, `SetXStatus(id *int)` | status text (up to 251 bytes) and mood; `""` and `nil` clear them |
+| `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
 | `SetTyping(to, TypingState)` | "typing…" |
 | `Roster() (*Roster, error)` | contact list with presence |

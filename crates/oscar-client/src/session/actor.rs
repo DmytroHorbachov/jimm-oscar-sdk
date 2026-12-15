@@ -21,15 +21,15 @@ use oscar_proto::messages::feedbag::{
 };
 use oscar_proto::messages::icbm::{Content, IncomingMessage};
 use oscar_proto::messages::icq::{self, OfflineMessage, ReplyKind};
-use oscar_proto::messages::oservice::{RateChange, SetStatus};
+use oscar_proto::messages::oservice::{RateChange, SetStatus, SetStatusText};
 use oscar_proto::messages::{Incoming, decode};
-use oscar_proto::{Status, buf::Reader, tlv::TlvList};
+use oscar_proto::{buf::Reader, tlv::TlvList};
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, trace, warn};
 
-use super::command::{Command, FeedbagOp, FeedbagOutcome, Reply};
+use super::command::{Appearance, Command, FeedbagOp, FeedbagOutcome, Reply};
 use crate::config::Config;
 use crate::domain::{FeedbagChange, Message, MessageKind, Presence, Roster, Uin};
 use crate::error::{Error, Result};
@@ -42,7 +42,9 @@ type FrameResult = Result<Option<Frame>>;
 /// How a session ended.
 pub(crate) struct SessionEnd {
     pub(crate) reason: DisconnectReason,
-    pub(crate) status: Status,
+    pub(crate) appearance: Appearance,
+    /// The list as it was, to check with the server on reconnect.
+    pub(crate) roster: Option<Roster>,
 }
 
 enum Pending {
@@ -82,7 +84,7 @@ pub(crate) struct Session {
     frames: mpsc::Receiver<FrameResult>,
     reader_task: JoinHandle<()>,
     roster: Roster,
-    status: Status,
+    appearance: Appearance,
     events: EventSender,
     pending: HashMap<u32, Tracked>,
     feedbag_queue: VecDeque<(FeedbagOp, Reply<FeedbagOutcome>)>,
@@ -103,7 +105,7 @@ impl Session {
         established: Established,
         config: Arc<Config>,
         uin: Uin,
-        status: Status,
+        appearance: Appearance,
         events: EventSender,
     ) -> Self {
         let Established {
@@ -120,7 +122,7 @@ impl Session {
             frames,
             reader_task,
             roster,
-            status,
+            appearance,
             events,
             pending: HashMap::new(),
             feedbag_queue: VecDeque::new(),
@@ -131,9 +133,9 @@ impl Session {
         }
     }
 
-    /// The status the user has set.
-    pub(crate) const fn status(&self) -> Status {
-        self.status
+    /// What the user has set: status, status text, mood.
+    pub(crate) const fn appearance(&self) -> &Appearance {
+        &self.appearance
     }
 
     pub(crate) async fn run(mut self, commands: &mut mpsc::Receiver<Command>) -> SessionEnd {
@@ -141,7 +143,8 @@ impl Session {
         self.fail_everything();
         SessionEnd {
             reason,
-            status: self.status,
+            appearance: self.appearance.clone(),
+            roster: Some(core::mem::take(&mut self.roster)),
         }
     }
 
@@ -159,7 +162,7 @@ impl Session {
     async fn drive(&mut self, commands: &mut mpsc::Receiver<Command>) -> DisconnectReason {
         self.emit(Event::Connected {
             uin: self.uin,
-            status: self.status,
+            status: self.appearance.status,
         });
         self.emit(Event::RosterLoaded(self.roster.clone()));
 
@@ -297,6 +300,7 @@ impl Session {
             Incoming::Feedbag(reply) => {
                 if matches!(self.take_pending(request_id), Some(Pending::Resync)) {
                     self.roster.replace_items(reply.items);
+                    self.roster.set_last_update(reply.last_update);
                     self.emit(Event::RosterChanged(self.roster.clone()));
                 }
             }
@@ -516,11 +520,26 @@ impl Session {
             }
             Command::SetStatus(status, reply) => {
                 let id = self.request_id();
-                let wire = status.to_wire(self.config.status_flags);
-                self.writer
-                    .send_snac(&SetStatus { status: wire }, id)
-                    .await?;
-                self.status = status;
+                let message = SetStatus {
+                    status: status.to_wire(self.config.status_flags),
+                    dc_info: None,
+                };
+                self.writer.send_snac(&message, id).await?;
+                self.appearance.status = status;
+                let _ = reply.send(Ok(()));
+            }
+            Command::SetStatusText(text, reply) => {
+                let id = self.request_id();
+                let message = SetStatusText { text };
+                self.writer.send_snac(&message, id).await?;
+                self.appearance.status_text = message.text;
+                let _ = reply.send(Ok(()));
+            }
+            Command::SetXStatus(x_status, reply) => {
+                self.appearance.x_status = x_status;
+                let id = self.request_id();
+                let message = self.appearance.capabilities(&self.config.profile);
+                self.writer.send_snac(&message, id).await?;
                 let _ = reply.send(Ok(()));
             }
             Command::Feedbag(op, reply) => {

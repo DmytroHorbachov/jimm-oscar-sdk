@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'errors.dart';
 import 'native.dart';
@@ -17,6 +18,18 @@ abstract final class JimmOscar {
   static Future<String> version() {
     final path = libraryPath;
     return Isolate.run(() => NativeApi.load(path).version());
+  }
+
+  /// Clients to present as: maps with `key` and `name`.
+  static Future<List<Map<String, Object?>>> clientProfiles() => _static('client_profiles');
+
+  /// Every mood, by id: maps with `id` and `label`.
+  static Future<List<Map<String, Object?>>> xStatuses() => _static('x_statuses');
+
+  static Future<List<Map<String, Object?>>> _static(String method) async {
+    final path = libraryPath;
+    final list = await Isolate.run(() => NativeApi.load(path).call(0, method, const {}));
+    return (list as List<Object?>).cast<Map<String, Object?>>();
   }
 }
 
@@ -126,6 +139,17 @@ class JimmClient {
 
   /// Changes the online status.
   Future<void> setStatus(Status status) => call('set_status', {'status': status.wire});
+
+  /// Sets the status text others see; empty clears it. At most 251 bytes of
+  /// UTF-8.
+  Future<void> setStatusText(String text) => call('set_status_text', {'text': text});
+
+  /// Sets the mood by id, 0 to 35; null clears it.
+  Future<void> setXStatus(int? id) => call('set_x_status', {'id': id});
+
+  /// The contact list as bytes to keep for the next run; pass them as
+  /// [ConnectOptions.rosterCache].
+  Future<Uint8List> rosterCache() async => base64Decode((await call('roster_cache'))! as String);
 
   /// Reports idle time; [Duration.zero] clears it.
   Future<void> setIdle(Duration idle) => call('set_idle', {'seconds': idle.inSeconds});

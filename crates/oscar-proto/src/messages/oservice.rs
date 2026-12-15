@@ -2,8 +2,10 @@
 
 use super::{Outgoing, empty_outgoing};
 use crate::buf::{Reader, Writer};
-use crate::consts::{family, oservice as os, user_info};
+use crate::consts::{bart, family, oservice as os, user_info};
 use crate::error::Result;
+use crate::identity::DcInfo;
+use crate::messages::bart::BartId;
 use crate::messages::user_info::UserInfo;
 use crate::tlv::{Tlv, TlvList};
 
@@ -167,11 +169,14 @@ impl Outgoing for ClientOnline {
     }
 }
 
-/// `0x01/0x1E`: sets own status.
+/// `0x01/0x1E`: sets own status and, optionally, the direct-connection
+/// info whose fingerprints tell others which client this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetStatus {
     /// Wire status value, see [`crate::status::Status::to_wire`].
     pub status: u32,
+    /// Direct-connection info to publish.
+    pub dc_info: Option<DcInfo>,
 }
 
 impl Outgoing for SetStatus {
@@ -180,6 +185,38 @@ impl Outgoing for SetStatus {
 
     fn encode_body(&self, w: &mut Writer) {
         Tlv::u32(user_info::STATUS, self.status).encode(w);
+        if let Some(dc) = self.dc_info {
+            Tlv::new(user_info::DC_INFO, dc.encode()).encode(w);
+        }
+    }
+}
+
+/// `0x01/0x1E`: sets the status text others see next to the status. An
+/// empty text clears it. The server keeps up to
+/// [`bart::MAX_STATUS_TEXT`] bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetStatusText {
+    /// UTF-8 text.
+    pub text: String,
+}
+
+impl Outgoing for SetStatusText {
+    const FAMILY: u16 = family::OSERVICE;
+    const SUBTYPE: u16 = os::SET_USER_INFO_FIELDS;
+
+    fn encode_body(&self, w: &mut Writer) {
+        // BART id of type "status string" whose data is the text and an
+        // empty list of encodings
+        let mut data = Writer::new();
+        data.u16_be_prefixed(self.text.as_bytes()).u16_be(0);
+        let mut id = Writer::new();
+        BartId {
+            kind: bart::TYPE_STATUS_STR,
+            flags: bart::FLAG_DATA,
+            hash: data.into_vec(),
+        }
+        .encode(&mut id);
+        Tlv::new(user_info::BART_INFO, id.into_vec()).encode(w);
     }
 }
 

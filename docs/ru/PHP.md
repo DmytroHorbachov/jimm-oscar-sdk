@@ -99,6 +99,10 @@ $client = Client::connect($host, $port, $uin, $password, [
     'fetch_offline_messages' => true,    // забрать сообщения, пришедшие без нас
     'legacy_charset' => 'windows1251',   // кодировка старых клиентов: windows1251 | latin1
     'allow_password_change_without_tls' => false, // changePassword() без TLS шлёт пароль открытым текстом
+    'client_profile' => 'jimm',          // каким клиентом представляться: ключ из Client::clientProfiles()
+    'status_text' => 'на море',          // текстовый статус сразу после входа
+    'x_status' => 10,                    // x-статус (настроение) 0–35, см. Client::xStatuses()
+    'roster_cache' => $cache,            // $client->rosterCache() из прошлого запуска
 ]);
 ```
 
@@ -180,8 +184,15 @@ $client = Client::connect($host, $port, $uin, $password, [
     'idle_seconds' => 120,       // null, если не простаивает
     'online_since' => 1797269880,
     'avatar' => ['kind' => 1, 'flags' => 0, 'hash' => '0a1b…'], // или null
+    'status_text' => 'на море',  // или null
+    'x_status' => ['id' => 10, 'label' => 'Listening to music'], // или null
+    'client' => ['name' => 'QIP', 'version' => '8095'],         // или null, если не понять
 ]
 ```
+
+`roster_cache` — контакт-лист из прошлого запуска: если на сервере он не
+менялся, при входе он не скачивается заново. Храните кэш отдельно для каждого
+аккаунта; повреждённый кэш игнорируется.
 
 Формат `roster` (его же возвращает `$client->roster()`):
 
@@ -211,6 +222,11 @@ UIN везде — целое число.
 | `uin(): int` | свой UIN |
 | `setStatus(Status $s)` | сменить статус |
 | `setIdle(int $seconds)` | сообщить о простое; `0` убирает |
+| `setStatusText(string $text)` | текстовый статус до 251 байта UTF-8; `''` убирает |
+| `setXStatus(?int $id)` | x-статус 0–35; `null` убирает |
+| `rosterCache(): string` | контакт-лист в байтах для опции `roster_cache` |
+| `Client::clientProfiles(): array` | пресеты клиентов: `key`, `name` (без подключения) |
+| `Client::xStatuses(): array` | все x-статусы: `id`, `label` (без подключения) |
 | `sendMessage(int $to, string $text)` | отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | «печатает…» |
 | `roster(): array` | контакт-лист со статусами |

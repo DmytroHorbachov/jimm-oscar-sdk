@@ -1,6 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use oscar_proto::Status;
+use oscar_proto::identity::{self, Capability, ClientInfo, XStatus};
 use oscar_proto::messages::bart::BartId;
 use oscar_proto::messages::user_info::UserInfo;
 
@@ -19,6 +20,7 @@ pub enum Presence {
 
 /// Details of an online contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct OnlineInfo {
     /// Status the contact chose.
     pub status: Status,
@@ -28,6 +30,14 @@ pub struct OnlineInfo {
     pub online_since: Option<SystemTime>,
     /// The contact's current avatar, if any.
     pub avatar: Option<AvatarId>,
+    /// Status text, if set.
+    pub status_text: Option<String>,
+    /// Extended status (mood), if set.
+    pub x_status: Option<XStatus>,
+    /// The contact's client, when it can be told.
+    pub client: Option<ClientInfo>,
+    /// Capabilities the client announced.
+    pub capabilities: Vec<Capability>,
 }
 
 impl Presence {
@@ -46,6 +56,7 @@ impl Presence {
 
     pub(crate) fn from_user_info(info: &UserInfo) -> Self {
         let avatar = preferred_icon(&info.bart_ids());
+        let capabilities = info.capabilities();
         Self::Online(OnlineInfo {
             status: info.status().0,
             idle: info
@@ -55,6 +66,10 @@ impl Presence {
                 .signon_time()
                 .map(|s| UNIX_EPOCH + Duration::from_secs(u64::from(s))),
             avatar,
+            status_text: info.status_text(),
+            x_status: XStatus::detect(&capabilities),
+            client: identity::detect(&capabilities, info.dc_info().as_ref()),
+            capabilities,
         })
     }
 }

@@ -151,6 +151,10 @@ pub mod bart {
 
     /// Flag: the asset was uploaded by a user.
     pub const FLAG_CUSTOM: u8 = 0x01;
+    /// Flag: the id carries the data itself (status text).
+    pub const FLAG_DATA: u8 = 0x04;
+    /// Longest status text the server keeps, in bytes.
+    pub const MAX_STATUS_TEXT: usize = 251;
 }
 
 /// Subtypes of [`family::FEEDBAG`].
@@ -159,6 +163,8 @@ pub mod feedbag {
     pub const ERR: u16 = 0x0001;
     /// Ask for the whole list.
     pub const QUERY: u16 = 0x0004;
+    /// Ask for the list only if it changed since a given time.
+    pub const QUERY_IF_MODIFIED: u16 = 0x0005;
     /// The list.
     pub const REPLY: u16 = 0x0006;
     /// Start using the list (activates presence).
@@ -392,10 +398,14 @@ pub mod user_info {
     pub const STATUS: u16 = 0x0006;
     /// External IP (`u32`).
     pub const EXTERNAL_IP: u16 = 0x000A;
+    /// Direct-connection info, with client fingerprints.
+    pub const DC_INFO: u16 = 0x000C;
     /// Capabilities (16-byte UUIDs).
     pub const OSCAR_CAPS: u16 = 0x000D;
     /// Online time (`u32` seconds).
     pub const ONLINE_TIME: u16 = 0x000F;
+    /// Short (2-byte) capabilities.
+    pub const SHORT_CAPS: u16 = 0x0019;
     /// BART ids (icons, status text).
     pub const BART_INFO: u16 = 0x001D;
 
