@@ -58,6 +58,9 @@ type Options struct {
 	AutoReconnect        *bool  `json:"auto_reconnect,omitempty"`
 	RequestTimeoutMs     uint32 `json:"request_timeout_ms,omitempty"`
 	FetchOfflineMessages *bool  `json:"fetch_offline_messages,omitempty"`
+	// AllowPasswordChangeWithoutTLS lets ChangePassword run without TLS,
+	// where the new password is sent in clear text.
+	AllowPasswordChangeWithoutTLS bool `json:"allow_password_change_without_tls,omitempty"`
 }
 
 // Bool returns a pointer to b, for the *bool fields of Options.
@@ -123,6 +126,7 @@ const (
 	EventRateLimited            = "rate_limited"
 	EventDisconnected           = "disconnected"
 	EventReconnecting           = "reconnecting"
+	EventEventsDropped          = "events_dropped"
 )
 
 // Event is one item from Poll. Fields that do not apply to Type are zero;
@@ -164,6 +168,9 @@ type Event struct {
 	// reconnecting
 	Attempt int   `json:"attempt"`
 	DelayMs int64 `json:"delay_ms"`
+
+	// events_dropped
+	Count uint64 `json:"count"`
 
 	Raw json.RawMessage `json:"-"`
 }

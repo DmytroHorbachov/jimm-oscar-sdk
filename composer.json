@@ -15,6 +15,6 @@
         }
     },
     "archive": {
-        "exclude": ["/crates", "/docs", "/scripts", "/target", "/out", "/bindings", "/Cargo.toml", "/Cargo.lock", "/php/tests", "/.claude", "/AGENTS.md", "/CLAUDE.md"]
+        "exclude": ["/crates", "/docs", "/scripts", "/target", "/out", "/bindings", "/Cargo.toml", "/Cargo.lock", "/php/tests", "/.claude", "/AGENTS.md", "/CLAUDE.md", "/go", "/java", "/dart", "/flutter", "/REVIEW_PROMPT.md"]
     }
 }

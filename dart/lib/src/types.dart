@@ -59,6 +59,7 @@ class ConnectOptions {
     this.autoReconnect,
     this.requestTimeout,
     this.fetchOfflineMessages,
+    this.allowPasswordChangeWithoutTls,
   });
 
   final bool? tls;
@@ -71,6 +72,10 @@ class ConnectOptions {
   final Duration? requestTimeout;
   final bool? fetchOfflineMessages;
 
+  /// Allow `changePassword` without TLS, where the new password is sent in
+  /// clear text.
+  final bool? allowPasswordChangeWithoutTls;
+
   Map<String, Object?> toJson() => {
         if (tls != null) 'tls': tls,
         if (initialStatus != null) 'initial_status': initialStatus!.wire,
@@ -79,6 +84,7 @@ class ConnectOptions {
         if (autoReconnect != null) 'auto_reconnect': autoReconnect,
         if (requestTimeout != null) 'request_timeout_ms': requestTimeout!.inMilliseconds,
         if (fetchOfflineMessages != null) 'fetch_offline_messages': fetchOfflineMessages,
+        if (allowPasswordChangeWithoutTls != null) 'allow_password_change_without_tls': allowPasswordChangeWithoutTls,
       };
 }
 
@@ -98,6 +104,7 @@ abstract final class EventType {
   static const rateLimited = 'rate_limited';
   static const disconnected = 'disconnected';
   static const reconnecting = 'reconnecting';
+  static const eventsDropped = 'events_dropped';
 }
 
 /// One event. [type] is an [EventType] constant; the fields per type are

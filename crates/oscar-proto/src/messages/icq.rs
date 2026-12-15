@@ -22,6 +22,28 @@ use crate::consts::{family, icq};
 use crate::error::{DecodeError, Result};
 use crate::tlv::{Tlv, TlvList};
 
+/// A password that `Debug` does not print.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Password(pub String);
+
+impl core::fmt::Debug for Password {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl From<String> for Password {
+    fn from(password: String) -> Self {
+        Self(password)
+    }
+}
+
+impl From<&str> for Password {
+    fn from(password: &str) -> Self {
+        Self(password.to_owned())
+    }
+}
+
 /// A request in the ICQ envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -62,7 +84,7 @@ pub enum Request {
     /// Change own password.
     SetPassword {
         /// New password.
-        password: String,
+        password: Password,
     },
     /// Change privacy settings.
     SetPermissions {
@@ -144,7 +166,7 @@ impl Request {
                     .icq_string(nickname.as_bytes());
             }
             Self::SetPassword { password } => {
-                w.icq_string(password.as_bytes());
+                w.icq_string(password.0.as_bytes());
             }
             Self::SetPermissions {
                 auth_required,
@@ -566,6 +588,14 @@ pub fn ensure_ok(status: u8) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_is_not_printed() {
+        let r = Request::SetPassword {
+            password: "secret1".into(),
+        };
+        assert!(!format!("{r:?}").contains("secret1"));
+    }
 
     #[test]
     fn envelope_layout() {

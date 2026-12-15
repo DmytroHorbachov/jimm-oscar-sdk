@@ -169,8 +169,12 @@ pub enum LegacyCharset {
     Latin1,
 }
 
-/// Connection settings.
-#[derive(Debug, Clone, uniffi::Record)]
+/// Connection settings. `Debug` does not print the password.
+#[derive(Clone, uniffi::Record)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off options of the foreign API"
+)]
 pub struct ConnectOptions {
     /// Login server host.
     pub host: String,
@@ -201,6 +205,32 @@ pub struct ConnectOptions {
     /// Download offline messages after login.
     #[uniffi(default = true)]
     pub fetch_offline_messages: bool,
+    /// Allow `change_password` without TLS: the new password is then sent
+    /// in clear text.
+    #[uniffi(default = false)]
+    pub allow_password_change_without_tls: bool,
+}
+
+impl std::fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectOptions")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("uin", &self.uin)
+            .field("password", &"<redacted>")
+            .field("tls", &self.tls)
+            .field("initial_status", &self.initial_status)
+            .field("client_name", &self.client_name)
+            .field("legacy_charset", &self.legacy_charset)
+            .field("auto_reconnect", &self.auto_reconnect)
+            .field("request_timeout_ms", &self.request_timeout_ms)
+            .field("fetch_offline_messages", &self.fetch_offline_messages)
+            .field(
+                "allow_password_change_without_tls",
+                &self.allow_password_change_without_tls,
+            )
+            .finish()
+    }
 }
 
 /// Avatar id: pass it to [`JimmClient::fetch_avatar`].
@@ -727,6 +757,12 @@ pub enum SdkEvent {
         /// Why.
         reason: DisconnectReason,
     },
+    /// Events were not read in time; the oldest `count` were dropped.
+    /// Reload the state you keep.
+    EventsDropped {
+        /// How many were lost.
+        count: u64,
+    },
     /// Reconnecting after `delay_ms`.
     Reconnecting {
         /// Attempt number.
@@ -779,6 +815,7 @@ impl SdkEvent {
             E::Disconnected { reason } => Self::Disconnected {
                 reason: reason.into(),
             },
+            E::EventsDropped { count } => Self::EventsDropped { count },
             E::Reconnecting { attempt, delay } => Self::Reconnecting {
                 attempt,
                 delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
@@ -834,6 +871,7 @@ impl JimmClient {
             .with_tls(options.tls)
             .with_request_timeout(Duration::from_millis(options.request_timeout_ms))
             .with_offline_messages(options.fetch_offline_messages)
+            .with_password_change_without_tls(options.allow_password_change_without_tls)
             .with_legacy_charset(match options.legacy_charset.unwrap_or_default() {
                 LegacyCharset::Windows1251 => sdk::LegacyCharset::Windows1251,
                 LegacyCharset::Latin1 => sdk::LegacyCharset::Latin1,

@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.2.0
+      ref: v0.3.0
 ```
 
 Android needs the `INTERNET` permission; the plugin's manifest adds it.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.2.0
+      ref: v0.3.0
 ```
 
 and point it to `libjimm_oscar_c` (from the GitHub release or `php/lib/`):
@@ -69,11 +69,19 @@ in a background thread of the native library: events queue there until
 `poll` or `events()` reads them. After a network failure the client
 reconnects by itself and reports `disconnected` and `reconnecting`.
 
+`poll` and `events()` run on one helper isolate per client, started on first
+use; other calls each run on a short-lived isolate. Always `close` a client:
+one dropped without it is signed off by a `Finalizer` when the garbage
+collector finds it, which may be much later or never. Until then it stays
+online and keeps up to 10 000 unread events (then the oldest are dropped and
+`events_dropped` says how many).
+
 ## Options
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
-autoReconnect:, requestTimeout:, fetchOfflineMessages:)`; null keeps the
-library default (as in [GO.md](GO.md#options)).
+autoReconnect:, requestTimeout:, fetchOfflineMessages:,
+allowPasswordChangeWithoutTls:)`; null keeps the library default (as in
+[GO.md](GO.md#options)). Use TLS outside a test setup.
 
 ## Events
 

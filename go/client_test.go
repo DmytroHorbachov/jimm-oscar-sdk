@@ -52,6 +52,10 @@ func TestLive(t *testing.T) {
 		t.Fatalf("version %q: %v", v, err)
 	}
 
+	if err := Load("/elsewhere/libjimm_oscar_c.so"); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Load with another path after loading: %v", err)
+	}
+
 	alice, err := Connect(host, uint16(port), 100001, "pw100001", nil)
 	if err != nil {
 		t.Fatal(err)

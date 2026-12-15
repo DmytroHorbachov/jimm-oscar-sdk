@@ -100,6 +100,7 @@ $client = Client::connect($host, $port, $uin, $password, [
     'request_timeout_ms' => 20000,       // 20 s by default
     'fetch_offline_messages' => true,    // fetch messages that arrived while away
     'legacy_charset' => 'windows1251',   // charset of old clients: windows1251 | latin1
+    'allow_password_change_without_tls' => false, // changePassword() without TLS sends it in clear text
 ]);
 ```
 
@@ -107,6 +108,11 @@ $client = Client::connect($host, $port, $uin, $password, [
 |---|---|
 | 5190 | no TLS |
 | 5193 | `'tls' => true` |
+
+**Use TLS outside a test setup.** Without it the password itself is not sent,
+but someone who records the traffic can recover a 6–8 character password from
+the login exchange offline, and can take over the session with the cookie that
+travels in the open. Messages are not encrypted either.
 
 `connect()` returns when sign-on is complete, the contact list is loaded and
 the server already counts the account as online: from that moment messages
@@ -143,6 +149,7 @@ Each event is an array with a `type` key:
 | `rate_limited` | — | the server is throttling us: we send too often |
 | `disconnected` | `reason`, `message` | the connection was lost |
 | `reconnecting` | `attempt`, `delay_ms` | a sign-on attempt follows in `delay_ms` |
+| `events_dropped` | `count` | events were not read in time: at most 10 000 wait, the oldest `count` were dropped. Reload the roster |
 
 `message` fields:
 
@@ -231,7 +238,7 @@ A UIN is always an integer.
 | `updateMoreInfo(array $more)` | age, gender, birthday, homepage |
 | `updateWorkInfo(array $work)` | work |
 | `updateNotes(string $notes)` | "about me" |
-| `changePassword(string $new)` | change the password: 6–8 bytes, that is 6–8 Latin characters; otherwise `InvalidArgumentException` |
+| `changePassword(string $new)` | change the password: 6–8 ASCII characters; otherwise `InvalidArgumentException`. Needs TLS or `allow_password_change_without_tls`, because the new password is sent in clear text. If the reply times out, the change may have happened: on the next reconnect the SDK tries the new password when the old one is refused |
 | `setAvatar(string $imageBytes): array` | upload an avatar (JPEG/GIF/PNG up to 64 KB) |
 | `fetchAvatar(int $uin, array $avatar): string` | download someone's avatar; take `$avatar` from `presence` |
 | `close()` | sign off |

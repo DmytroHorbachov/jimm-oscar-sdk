@@ -66,21 +66,41 @@ import (
 const LibraryEnv = "JIMM_OSCAR_LIB"
 
 var (
-	loadOnce sync.Once
-	loadErr  error
+	loadMu     sync.Mutex
+	loaded     bool
+	loadedPath string
 )
 
 // Load loads the native library from path. Call it before Connect to use a
 // library at a known place; otherwise Connect loads it by itself, see
-// libraryCandidates. Only the first successful call has an effect.
+// libraryCandidates. The library is loaded once per process: a later call
+// with the same path returns the first result, and a call with another path
+// fails.
 func Load(path string) error {
-	loadOnce.Do(func() { loadErr = loadFrom([]string{path}) })
-	return loadErr
+	return load([]string{path}, path)
 }
 
 func ensureLoaded() error {
-	loadOnce.Do(func() { loadErr = loadFrom(libraryCandidates()) })
-	return loadErr
+	return load(libraryCandidates(), "")
+}
+
+// load loads the library once; want is the path an explicit Load asks for.
+func load(paths []string, want string) error {
+	loadMu.Lock()
+	defer loadMu.Unlock()
+	if !loaded {
+		path, err := loadFrom(paths)
+		if err != nil {
+			return err // a failed load may be retried
+		}
+		loaded, loadedPath = true, path
+		return nil
+	}
+	if want != "" && want != loadedPath {
+		return &Error{Kind: KindInvalidArgument, Message: fmt.Sprintf(
+			"the native library is already loaded from %q; Load(%q) must come before the first Connect", loadedPath, want)}
+	}
+	return nil
 }
 
 func libraryFile() string {
@@ -104,18 +124,19 @@ func libraryCandidates() []string {
 	return append(out, libraryFile())
 }
 
-func loadFrom(paths []string) error {
+// loadFrom loads the first path that works and returns it.
+func loadFrom(paths []string) (string, error) {
 	var errs []error
 	for _, p := range paths {
 		cp := C.CString(p)
 		msg := C.jo_load(cp)
 		C.free(unsafe.Pointer(cp))
 		if msg == nil {
-			return nil
+			return p, nil
 		}
 		errs = append(errs, fmt.Errorf("%s: %s", p, C.GoString(msg)))
 	}
-	return &Error{Kind: KindInternal, Message: fmt.Sprintf(
+	return "", &Error{Kind: KindInternal, Message: fmt.Sprintf(
 		"cannot load the native library (set %s): %v", LibraryEnv, errors.Join(errs...))}
 }
 

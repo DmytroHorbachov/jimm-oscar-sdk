@@ -16,20 +16,20 @@ The jar is attached to each GitHub release (`jimm-oscar-<version>.jar`). Add
 it with JNA to the class path:
 
 ```sh
-java -cp jimm-oscar-0.2.0.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.3.0.jar:jna-5.17.0.jar:. MyBot
 ```
 
 With Maven, install the jar into the local repository and depend on it:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.2.0.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.3.0.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -66,14 +66,18 @@ reconnects by itself and reports `disconnected` and `reconnecting`.
 
 `JimmClient` is thread-safe: one thread may poll while others send. Calls
 block the calling thread until the server answers. It implements
-`AutoCloseable`.
+`AutoCloseable`: use try-with-resources. A client dropped without `close()`
+is signed off by a `Cleaner` when the garbage collector finds it, which may be
+much later or never; until then it stays online and keeps up to 10 000 unread
+events (then the oldest are dropped and `events_dropped` says how many).
 
 ## Options
 
 `new Options()` with chained setters: `tls`, `initialStatus`, `clientName`,
 `legacyCharset` (`windows1251` or `latin1`), `autoReconnect`,
-`requestTimeoutMs`, `fetchOfflineMessages`. Unset values keep the library
-defaults (as in [GO.md](GO.md#options)).
+`requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`.
+Unset values keep the library defaults (as in [GO.md](GO.md#options)). Use
+TLS outside a test setup.
 
 ## Events
 

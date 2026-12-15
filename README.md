@@ -28,7 +28,7 @@ server. Your app only needs a UI or bot logic, in the language you already use.
 
 | Area | What you get |
 |---|---|
-| Sign-on | MD5 login (the password never goes over the wire), TLS, automatic reconnect with backoff, status kept across reconnects |
+| Sign-on | MD5 login, TLS, automatic reconnect with backoff, status kept across reconnects. Use TLS: without it a recorded login can be cracked offline and the session taken over |
 | Messages | send and receive, UTF-16 and emoji, cp1251 from old clients, server delivery acks, "typing…", auto-replies |
 | Offline | offline messages fetched and deleted after sign-on |
 | Status | Online, Away, N/A, Occupied, DND, Free for chat, Invisible, idle time |
@@ -48,7 +48,7 @@ own text. Keep credentials in the environment, never in code.
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.2.0" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.3.0" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -128,7 +128,7 @@ Guide: [docs/en/PHP.md](docs/en/PHP.md).
 ### Go
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.2.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.0
 ```
 
 ```go
@@ -171,7 +171,7 @@ Guide: [docs/en/JAVA.md](docs/en/JAVA.md). Example: [`java/examples/EchoBot.java
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.2.0 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.3.0 }
 ```
 
 ```dart

@@ -16,20 +16,20 @@ Jar прикреплён к каждому релизу на GitHub (`jimm-oscar
 Добавьте его вместе с JNA в class path:
 
 ```sh
-java -cp jimm-oscar-0.2.0.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.3.0.jar:jna-5.17.0.jar:. MyBot
 ```
 
 С Maven установите jar в локальный репозиторий и подключите зависимость:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.2.0.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.3.0.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -65,14 +65,20 @@ try (JimmClient client = JimmClient.connect("127.0.0.1", 5190, 100001,
 сообщает об этом событиями `disconnected` и `reconnecting`.
 
 `JimmClient` потокобезопасен: один поток читает события, другие отправляют.
-Вызовы блокируют поток до ответа сервера. Класс реализует `AutoCloseable`.
+Вызовы блокируют поток до ответа сервера. Класс реализует `AutoCloseable`:
+используйте try-with-resources. Клиент, брошенный без `close()`, выйдет из
+сети через `Cleaner`, когда его найдёт сборщик мусора, а это может быть сильно
+позже или никогда; до тех пор он онлайн и хранит до 10 000 непрочитанных
+событий (дальше самые старые выбрасываются, и `events_dropped` сообщает,
+сколько).
 
 ## Настройки
 
 `new Options()` с цепочкой сеттеров: `tls`, `initialStatus`, `clientName`,
 `legacyCharset` (`windows1251` или `latin1`), `autoReconnect`,
-`requestTimeoutMs`, `fetchOfflineMessages`. Незаданные значения берутся по
-умолчанию из библиотеки (см. [GO.md](GO.md#настройки)).
+`requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`.
+Незаданные значения берутся по умолчанию из библиотеки (см.
+[GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
 
 ## События
 

@@ -55,6 +55,15 @@ public final class Options {
         return this;
     }
 
+    /**
+     * Allow {@link JimmClient#changePassword} without TLS, where the new
+     * password is sent in clear text (default false).
+     */
+    public Options allowPasswordChangeWithoutTls(boolean on) {
+        values.put("allow_password_change_without_tls", on);
+        return this;
+    }
+
     Map<String, Object> toMap() {
         return new LinkedHashMap<>(values);
     }

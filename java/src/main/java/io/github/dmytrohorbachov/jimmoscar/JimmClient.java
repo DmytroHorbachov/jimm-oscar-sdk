@@ -1,5 +1,7 @@
 package io.github.dmytrohorbachov.jimmoscar;
 
+import java.lang.ref.Cleaner;
+import java.lang.ref.Reference;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -29,15 +31,48 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * poll while others send. After a network failure it reconnects by itself
  * and reports {@code disconnected} and {@code reconnecting} events. Every
  * method throws {@link OscarException} on failure.
+ *
+ * <p>Close every client, best with try-with-resources. A client that is
+ * dropped without {@link #close()} is signed off when the garbage collector
+ * finds it, which may be much later or never.
  */
 public final class JimmClient implements AutoCloseable {
+    private static final Cleaner CLEANER = Cleaner.create();
+
     private final long handle;
     private final long uin;
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private final Native resource;
+    private final Cleaner.Cleanable cleanable;
 
     private JimmClient(long handle, long uin) {
         this.handle = handle;
         this.uin = uin;
+        this.resource = new Native(handle);
+        this.cleanable = CLEANER.register(this, resource);
+    }
+
+    /**
+     * The native session. Signs it off if the client becomes unreachable
+     * while still open; must not refer to the client itself.
+     */
+    private static final class Native implements Runnable {
+        private final long handle;
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        Native(long handle) {
+            this.handle = handle;
+        }
+
+        @Override
+        public void run() {
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    NativeLib.reply(NativeLib.api().jimm_close(handle));
+                } catch (RuntimeException ignored) {
+                    // nobody to report to
+                }
+            }
+        }
     }
 
     /** Version of the native library. */
@@ -76,8 +111,13 @@ public final class JimmClient implements AutoCloseable {
     public List<Event> poll(Duration timeout, int maxEvents) {
         ensureOpen();
         long ms = Math.max(0, Math.min(Integer.MAX_VALUE, timeout.toMillis()));
-        List<Object> raw = (List<Object>) NativeLib.reply(
-                NativeLib.api().jimm_poll(handle, (int) ms, Math.max(1, maxEvents)));
+        List<Object> raw;
+        try {
+            raw = (List<Object>) NativeLib.reply(
+                    NativeLib.api().jimm_poll(handle, (int) ms, Math.max(1, maxEvents)));
+        } finally {
+            Reference.reachabilityFence(this); // no clean-up during the call
+        }
         List<Event> out = new ArrayList<>(raw.size());
         for (Object o : raw) {
             out.add(new Event((Map<String, Object>) o));
@@ -93,8 +133,12 @@ public final class JimmClient implements AutoCloseable {
     /** Signs off. Safe to call more than once. */
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true)) {
-            NativeLib.reply(NativeLib.api().jimm_close(handle));
+        if (resource.closed.compareAndSet(false, true)) {
+            try {
+                NativeLib.reply(NativeLib.api().jimm_close(handle));
+            } finally {
+                cleanable.clean(); // unregisters; run() sees closed and does nothing
+            }
         }
     }
 
@@ -104,12 +148,16 @@ public final class JimmClient implements AutoCloseable {
      */
     public Object call(String method, Map<String, ?> args) {
         ensureOpen();
-        return NativeLib.reply(NativeLib.api().jimm_call(handle, method,
-                encode(args != null ? args : Collections.emptyMap())));
+        try {
+            return NativeLib.reply(NativeLib.api().jimm_call(handle, method,
+                    encode(args != null ? args : Collections.emptyMap())));
+        } finally {
+            Reference.reachabilityFence(this);
+        }
     }
 
     private void ensureOpen() {
-        if (closed.get()) {
+        if (resource.closed.get()) {
             throw new OscarException(ErrorKind.CLOSED, "client is closed");
         }
     }
@@ -298,7 +346,11 @@ public final class JimmClient implements AutoCloseable {
         call("update_notes", args("notes", notes));
     }
 
-    /** Changes the password: 6 to 8 bytes. */
+    /**
+     * Changes the password: 6 to 8 ASCII characters. Needs TLS, or
+     * {@link Options#allowPasswordChangeWithoutTls}: the new password is sent
+     * in clear text.
+     */
     public void changePassword(String password) {
         call("change_password", args("password", password));
     }

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+All crates and the native library are now 0.3.0 (`jimm_version()` reports
+`0.3.0`); every package version follows it.
+
+- Events: the queue keeps at most 10 000 unread events (`EVENT_QUEUE_LIMIT`).
+  When it is full the oldest are dropped and a new `events_dropped` event
+  (`EventsDropped { count }`) comes first.
+- Go, Java and Dart: a client dropped without `close` is signed off when the
+  garbage collector finds it (`SetFinalizer`, `Cleaner`, `Finalizer`).
+- Dart: `poll` and `events()` use one long-lived helper isolate per client
+  instead of a new isolate per call.
+- Go: `Load` with another path after the library was loaded returns
+  `ErrInvalidArgument` instead of being ignored.
+- `change_password` needs TLS, or the new option
+  `allow_password_change_without_tls`, because the new password is sent in
+  clear text. It accepts only 6–8 ASCII characters. If its reply never comes,
+  a reconnect refused with the old password retries with the new one.
+- The password no longer shows in `Debug` output of `ConnectOptions` (FFI) and
+  `icq::Request::SetPassword` (now `Password`, a redacting wrapper).
+- BOS addresses in IPv6 form (`[::1]:5191`) are parsed correctly.
+- C library: `jimm_close` in a forked child no longer takes the client lock.
+- README no longer says the password never crosses the network; GUIDE and the
+  language guides recommend TLS.
+- Composer archives leave out `go/`, `java/`, `dart/`, `flutter/` and
+  `REVIEW_PROMPT.md`.
+
 ## 0.2.0 — 2026-12-15
 
 New language packages on the C library (`crates/oscar-c`). The Rust crates and

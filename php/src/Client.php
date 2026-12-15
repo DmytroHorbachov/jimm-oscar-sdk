@@ -50,6 +50,7 @@ final class Client
      *     auto_reconnect?: bool,
      *     request_timeout_ms?: int,
      *     fetch_offline_messages?: bool,
+     *     allow_password_change_without_tls?: bool,
      * } $options
      */
     public static function connect(
@@ -344,7 +345,11 @@ final class Client
         $this->call('update_notes', ['notes' => $notes]);
     }
 
-    /** ICQ passwords are 6 to 8 characters. */
+    /**
+     * ICQ passwords are 6 to 8 ASCII characters. Needs TLS, or the
+     * `allow_password_change_without_tls` option: the new password is sent
+     * in clear text.
+     */
     public function changePassword(string $newPassword): void
     {
         $this->call('change_password', ['password' => $newPassword]);

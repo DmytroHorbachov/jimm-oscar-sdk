@@ -98,6 +98,7 @@ $client = Client::connect($host, $port, $uin, $password, [
     'request_timeout_ms' => 20000,       // по умолчанию 20 с
     'fetch_offline_messages' => true,    // забрать сообщения, пришедшие без нас
     'legacy_charset' => 'windows1251',   // кодировка старых клиентов: windows1251 | latin1
+    'allow_password_change_without_tls' => false, // changePassword() без TLS шлёт пароль открытым текстом
 ]);
 ```
 
@@ -105,6 +106,11 @@ $client = Client::connect($host, $port, $uin, $password, [
 |---|---|
 | 5190 | без TLS |
 | 5193 | `'tls' => true` |
+
+**Вне тестового стенда включайте TLS.** Без него сам пароль не передаётся, но
+тот, кто записал трафик, может подобрать пароль из 6–8 символов по обмену при
+входе, а по куки, которая идёт открыто, — перехватить сессию. Сообщения тоже
+идут незашифрованными.
 
 `connect()` возвращается, когда вход завершён, контакт-лист загружен и сервер
 уже считает аккаунт онлайн: сообщения с этого момента приходят сразу, а не в
@@ -142,6 +148,7 @@ $client = Client::connect($host, $port, $uin, $password, [
 | `rate_limited` | — | сервер притормаживает нас: шлём слишком часто |
 | `disconnected` | `reason`, `message` | соединение пропало |
 | `reconnecting` | `attempt`, `delay_ms` | через `delay_ms` будет попытка входа |
+| `events_dropped` | `count` | события не успели прочитать: хранится не больше 10 000, самые старые `count` выброшены. Перечитайте контакт-лист |
 
 Поля `message`:
 
@@ -229,7 +236,7 @@ UIN везде — целое число.
 | `updateMoreInfo(array $more)` | возраст, пол, день рождения, сайт |
 | `updateWorkInfo(array $work)` | работа |
 | `updateNotes(string $notes)` | «о себе» |
-| `changePassword(string $new)` | сменить пароль: 6–8 байт, то есть 6–8 латинских символов; иначе `InvalidArgumentException` |
+| `changePassword(string $new)` | сменить пароль: 6–8 символов ASCII; иначе `InvalidArgumentException`. Нужен TLS или `allow_password_change_without_tls`, потому что новый пароль идёт открытым текстом. Если ответ не пришёл (таймаут), смена могла пройти: при следующем переподключении SDK попробует новый пароль, если старый не подойдёт |
 | `setAvatar(string $imageBytes): array` | загрузить аватар (JPEG/GIF/PNG до 64 КБ) |
 | `fetchAvatar(int $uin, array $avatar): string` | скачать чужой аватар, `$avatar` берётся из `presence` |
 | `close()` | выйти из сети |

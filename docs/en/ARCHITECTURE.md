@@ -164,10 +164,12 @@ spawn ──▶ sign_on ──▶ Session::run ──(drop)──▶ may we retr
 
 ## 5. Events
 
-`Events` is an unbounded `mpsc`. The session never waits for a slow event
-consumer, otherwise a slow UI would slow down receiving messages. The price of
-this decision: if the app stops reading events entirely, the queue keeps
-growing. So always read events.
+`Events` is a queue of its own (`event.rs`) that never blocks the sender. The
+session never waits for a slow event consumer, otherwise a slow UI would slow
+down receiving messages. The queue holds at most `EVENT_QUEUE_LIMIT` (10 000)
+events; when it is full the oldest is dropped, and the reader then gets
+`EventsDropped { count }` first. So a client nobody reads takes bounded memory,
+and an app that falls behind learns that it should reload its state.
 
 ## 6. FFI
 

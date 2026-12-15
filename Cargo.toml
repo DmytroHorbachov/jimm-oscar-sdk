@@ -3,15 +3,15 @@ resolver = "3"
 members = ["crates/oscar-proto", "crates/oscar-client", "crates/oscar-ffi", "crates/oscar-c"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/DmytroHorbachov/jimm-oscar-sdk"
 
 [workspace.dependencies]
-oscar-proto = { path = "crates/oscar-proto", version = "0.1.0" }
-oscar-client = { path = "crates/oscar-client", version = "0.1.0" }
+oscar-proto = { path = "crates/oscar-proto", version = "0.3.0" }
+oscar-client = { path = "crates/oscar-client", version = "0.3.0" }
 
 bytes = "1"
 encoding_rs = "0.8"

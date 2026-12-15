@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.2.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.0
 ```
 
 Библиотека ищется в таком порядке:
@@ -61,6 +61,14 @@ for ev, err := range client.Events(ctx) {
 `Client` можно использовать из нескольких горутин: одна читает события,
 другие отправляют. Каждый вызов блокирует свою горутину до ответа сервера.
 
+Всегда вызывайте `Close`. Клиент, брошенный без `Close`, выйдет из сети,
+когда его найдёт сборщик мусора, а это может быть сильно позже. До тех пор он
+остаётся онлайн и хранит до 10 000 непрочитанных событий (дальше самые старые
+выбрасываются, и событие `events_dropped` сообщает, сколько).
+
+`Load(path)` вызывайте до первого `Connect`; когда библиотека уже загружена,
+`Load` с другим путём вернёт `ErrInvalidArgument`.
+
 ## Настройки
 
 | Поле | По умолчанию | Что значит |
@@ -72,6 +80,10 @@ for ev, err := range client.Events(ctx) {
 | `AutoReconnect` | `true` | переподключаться после сбоев сети; задаётся как `jimmoscar.Bool(false)` |
 | `RequestTimeoutMs` | `20000` | сколько ждать ответа сервера; не меньше 100 |
 | `FetchOfflineMessages` | `true` | загружать офлайн-сообщения после входа |
+| `AllowPasswordChangeWithoutTLS` | `false` | разрешить `ChangePassword` без TLS, когда новый пароль идёт открытым текстом |
+
+Вне тестового стенда включайте TLS: без него записанный вход можно подобрать
+офлайн и перехватить сессию ([PHP.md](PHP.md#подключение)).
 
 ## События
 
@@ -81,6 +93,7 @@ for ev, err := range client.Events(ctx) {
 [PHP.md](PHP.md#события): `connected` (`UIN`, `Status`), `message` (`Sender`,
 `Text`, `Kind`, `SentAt`, `Offline`), `typing` (`UIN`, `State`),
 `disconnected` (`Reason`, `Message`), `reconnecting` (`Attempt`, `DelayMs`),
+`events_dropped` (`Count`),
 `roster_loaded`/`roster_changed` (`Roster`), `presence_changed` (`UIN`,
 `Presence`) и так далее. В `Event.Raw` лежит весь JSON-объект.
 
@@ -101,7 +114,7 @@ for ev, err := range client.Events(ctx) {
 | `SearchByUIN`, `SearchByEmail`, `SearchByName` | поиск |
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | свой профиль |
-| `ChangePassword(password)` | 6–8 байт |
+| `ChangePassword(password)` | 6–8 символов ASCII; нужен TLS или `AllowPasswordChangeWithoutTLS` |
 | `SetAvatar(image) (*AvatarRef, error)`, `FetchAvatar(uin, ref)` | аватары |
 | `Call(method, args, out)` | любой метод библиотеки по имени (см. [PHP.md](PHP.md#методы)) |
 | `Close()` | выйти из сети; можно вызывать дважды |

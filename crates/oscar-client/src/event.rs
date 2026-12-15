@@ -1,8 +1,10 @@
+use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use oscar_proto::Status;
 pub use oscar_proto::messages::icbm::TypingState;
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 
 use crate::domain::{Message, Presence, Roster, Uin};
 
@@ -82,6 +84,13 @@ pub enum Event {
         /// Wait before the attempt.
         delay: Duration,
     },
+    /// Events were not read in time and the oldest `count` of them were
+    /// thrown away: at most [`EVENT_QUEUE_LIMIT`] wait to be read. Reload
+    /// whatever state you keep (the roster, for one).
+    EventsDropped {
+        /// How many events were lost.
+        count: u64,
+    },
 }
 
 /// Why a connection ended.
@@ -108,24 +117,220 @@ impl DisconnectReason {
     }
 }
 
-/// Stream of [`Event`]s for one client.
+/// How many unread events are kept. When the queue is full the oldest
+/// event is dropped and [`Event::EventsDropped`] reports how many were lost.
+pub const EVENT_QUEUE_LIMIT: usize = 10_000;
+
+/// Creates the event queue of one client.
+pub(crate) fn queue(limit: usize) -> (EventSender, Events) {
+    let shared = Arc::new(Shared {
+        state: Mutex::new(State {
+            queue: VecDeque::new(),
+            dropped: 0,
+            senders: 1,
+            receiver: true,
+        }),
+        limit,
+        notify: Notify::new(),
+        ready: Condvar::new(),
+    });
+    (EventSender(Arc::clone(&shared)), Events(shared))
+}
+
 #[derive(Debug)]
-pub struct Events(pub(crate) mpsc::UnboundedReceiver<Event>);
+struct Shared {
+    state: Mutex<State>,
+    limit: usize,
+    /// Wakes [`Events::recv`].
+    notify: Notify,
+    /// Wakes [`Events::blocking_recv`].
+    ready: Condvar,
+}
+
+#[derive(Debug)]
+struct State {
+    queue: VecDeque<Event>,
+    /// Events dropped since the last [`Event::EventsDropped`] was read.
+    dropped: u64,
+    senders: usize,
+    receiver: bool,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // the state stays consistent even if a holder panicked
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wake(&self) {
+        self.notify.notify_one();
+        self.ready.notify_all();
+    }
+}
+
+impl State {
+    /// Takes the next event, if any.
+    fn take(&mut self) -> Option<Event> {
+        if self.dropped > 0 {
+            let count = std::mem::take(&mut self.dropped);
+            return Some(Event::EventsDropped { count });
+        }
+        self.queue.pop_front()
+    }
+
+    const fn finished(&self) -> bool {
+        self.senders == 0
+    }
+}
+
+/// Sending side of the event queue; never blocks.
+#[derive(Debug)]
+pub(crate) struct EventSender(Arc<Shared>);
+
+impl EventSender {
+    /// Queues `event`, dropping the oldest one if the queue is full.
+    /// Returns `false` if nobody reads events any more.
+    pub(crate) fn send(&self, event: Event) -> bool {
+        let mut state = self.0.lock();
+        if !state.receiver {
+            return false;
+        }
+        if state.queue.len() >= self.0.limit {
+            state.queue.pop_front();
+            state.dropped += 1;
+        }
+        state.queue.push_back(event);
+        drop(state);
+        self.0.wake();
+        true
+    }
+}
+
+impl Clone for EventSender {
+    fn clone(&self) -> Self {
+        self.0.lock().senders += 1;
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl Drop for EventSender {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.senders -= 1;
+        let last = state.senders == 0;
+        drop(state);
+        if last {
+            self.0.wake();
+        }
+    }
+}
+
+/// Stream of [`Event`]s for one client.
+///
+/// Read it steadily: at most [`EVENT_QUEUE_LIMIT`] events wait, and older
+/// ones are dropped (reported by [`Event::EventsDropped`]).
+#[derive(Debug)]
+pub struct Events(Arc<Shared>);
 
 impl Events {
     /// Waits for the next event. `None` means the client shut down for good.
     pub async fn recv(&mut self) -> Option<Event> {
-        self.0.recv().await
+        loop {
+            {
+                let mut state = self.0.lock();
+                if let Some(event) = state.take() {
+                    return Some(event);
+                }
+                if state.finished() {
+                    return None;
+                }
+            }
+            // a wake-up between the check and here leaves a permit, so
+            // this does not miss it
+            self.0.notify.notified().await;
+        }
     }
 
     /// Waits for the next event, blocking the thread. For a dedicated thread
-    /// outside the async runtime; panics if called inside it.
+    /// outside the async runtime.
     pub fn blocking_recv(&mut self) -> Option<Event> {
-        self.0.blocking_recv()
+        let mut state = self.0.lock();
+        loop {
+            if let Some(event) = state.take() {
+                return Some(event);
+            }
+            if state.finished() {
+                return None;
+            }
+            state = self
+                .0
+                .ready
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// Takes an event if one is waiting.
     pub fn try_recv(&mut self) -> Option<Event> {
-        self.0.try_recv().ok()
+        self.0.lock().take()
+    }
+}
+
+impl Drop for Events {
+    fn drop(&mut self) {
+        let mut state = self.0.lock();
+        state.receiver = false;
+        state.queue = VecDeque::new();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_the_oldest_and_says_so() {
+        let (tx, mut rx) = queue(2);
+        for level in 1..=5 {
+            assert!(tx.send(Event::Warned { level }));
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Some(Event::EventsDropped { count: 3 })
+        ));
+        assert!(matches!(rx.try_recv(), Some(Event::Warned { level: 4 })));
+        assert!(matches!(rx.try_recv(), Some(Event::Warned { level: 5 })));
+        assert!(rx.try_recv().is_none());
+    }
+
+    #[test]
+    fn ends_when_every_sender_is_gone() {
+        let (tx, mut rx) = queue(8);
+        let tx2 = tx.clone();
+        tx.send(Event::RateLimited);
+        drop(tx);
+        let reader = std::thread::spawn(move || {
+            let first = rx.blocking_recv();
+            let second = rx.blocking_recv();
+            (first.is_some(), second.is_none())
+        });
+        drop(tx2);
+        assert_eq!(reader.join().unwrap(), (true, true));
+    }
+
+    #[tokio::test]
+    async fn recv_wakes_up() {
+        let (tx, mut rx) = queue(8);
+        let reader = tokio::spawn(async move { rx.recv().await });
+        tokio::task::yield_now().await;
+        tx.send(Event::RateLimited);
+        assert!(matches!(reader.await.unwrap(), Some(Event::RateLimited)));
+    }
+
+    #[test]
+    fn stops_queueing_without_a_reader() {
+        let (tx, rx) = queue(8);
+        drop(rx);
+        assert!(!tx.send(Event::RateLimited));
     }
 }

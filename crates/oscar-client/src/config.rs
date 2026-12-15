@@ -44,6 +44,9 @@ pub struct Config {
     pub fetch_offline_messages: bool,
     /// What to do when the connection drops.
     pub reconnect: ReconnectPolicy,
+    /// Allow [`crate::Client::change_password`] without TLS. The new
+    /// password then crosses the network in clear text.
+    pub allow_password_change_without_tls: bool,
 }
 
 impl Config {
@@ -62,6 +65,7 @@ impl Config {
             keepalive_interval: Duration::from_secs(60),
             fetch_offline_messages: true,
             reconnect: ReconnectPolicy::default(),
+            allow_password_change_without_tls: false,
         }
     }
 
@@ -120,6 +124,14 @@ impl Config {
         self.reconnect = policy;
         self
     }
+
+    /// Allows [`crate::Client::change_password`] on a connection without
+    /// TLS, where the new password is sent in clear text. Off by default.
+    #[must_use]
+    pub const fn with_password_change_without_tls(mut self, allow: bool) -> Self {
+        self.allow_password_change_without_tls = allow;
+        self
+    }
 }
 
 /// When and how often to reconnect after the connection drops.
@@ -175,6 +187,9 @@ pub struct Credentials {
     /// Account.
     pub uin: Uin,
     password: String,
+    /// A new password whose change was not confirmed (the reply timed out
+    /// or the connection dropped): the server may already use it.
+    unconfirmed: Option<String>,
 }
 
 impl Credentials {
@@ -183,6 +198,7 @@ impl Credentials {
         Self {
             uin,
             password: password.into(),
+            unconfirmed: None,
         }
     }
 
@@ -190,8 +206,34 @@ impl Credentials {
         &self.password
     }
 
-    pub(crate) fn set_password(&mut self, password: String) {
-        self.password = password;
+    /// Remembers a password change that is being sent.
+    pub(crate) fn begin_password_change(&mut self, password: String) {
+        self.unconfirmed = Some(password);
+    }
+
+    /// The server confirmed the change.
+    pub(crate) fn confirm_password_change(&mut self) {
+        if let Some(password) = self.unconfirmed.take() {
+            self.password = password;
+        }
+    }
+
+    /// The current password worked, so an unconfirmed change did not
+    /// happen.
+    pub(crate) fn forget_unconfirmed(&mut self) {
+        self.unconfirmed = None;
+    }
+
+    /// The current password was refused: switch to the unconfirmed one, if
+    /// any. Returns whether there was one.
+    pub(crate) fn try_unconfirmed(&mut self) -> bool {
+        match self.unconfirmed.take() {
+            Some(password) => {
+                self.password = password;
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -200,6 +242,10 @@ impl fmt::Debug for Credentials {
         f.debug_struct("Credentials")
             .field("uin", &self.uin)
             .field("password", &"<redacted>")
+            .field(
+                "unconfirmed",
+                &self.unconfirmed.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }

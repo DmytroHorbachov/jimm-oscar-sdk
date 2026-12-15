@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.2.0
+      ref: v0.3.0
 ```
 
 На Android нужно разрешение `INTERNET`, его добавляет манифест плагина.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.2.0
+      ref: v0.3.0
 ```
 
 и укажите путь к `libjimm_oscar_c` (из релиза на GitHub или из `php/lib/`):
@@ -69,11 +69,20 @@ await client.close();
 `poll` или `events()`. После сбоя сети клиент сам переподключается и сообщает
 об этом событиями `disconnected` и `reconnecting`.
 
+`poll` и `events()` работают в одном вспомогательном isolate на клиента,
+который запускается при первом вызове; остальные вызовы идут каждый в своём
+коротком isolate. Всегда вызывайте `close`: клиент, брошенный без него,
+выйдет из сети через `Finalizer`, когда его найдёт сборщик мусора, а это может
+быть сильно позже или никогда. До тех пор он онлайн и хранит до 10 000
+непрочитанных событий (дальше самые старые выбрасываются, и `events_dropped`
+сообщает, сколько).
+
 ## Настройки
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
-autoReconnect:, requestTimeout:, fetchOfflineMessages:)`; `null` оставляет
-значение библиотеки по умолчанию (см. [GO.md](GO.md#настройки)).
+autoReconnect:, requestTimeout:, fetchOfflineMessages:,
+allowPasswordChangeWithoutTls:)`; `null` оставляет значение библиотеки по
+умолчанию (см. [GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
 
 ## События
 

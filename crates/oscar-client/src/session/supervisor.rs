@@ -17,7 +17,7 @@ use super::actor::{Session, SessionEnd};
 use super::command::Command;
 use crate::config::{Config, Credentials};
 use crate::error::{Error, Result};
-use crate::event::{DisconnectReason, Event};
+use crate::event::{DisconnectReason, Event, EventSender};
 use crate::login::{self, Established};
 
 /// How long to wait after the server rate-limited our logins. Its limiter
@@ -30,7 +30,7 @@ pub(crate) async fn spawn(
     config: Arc<Config>,
     credentials: Arc<Mutex<Credentials>>,
     commands: mpsc::Receiver<Command>,
-    events: mpsc::UnboundedSender<Event>,
+    events: EventSender,
 ) -> Result<()> {
     let snapshot = lock(&credentials).clone();
     let status = config.initial_status;
@@ -52,7 +52,7 @@ async fn supervise(
     config: Arc<Config>,
     credentials: Arc<Mutex<Credentials>>,
     mut commands: mpsc::Receiver<Command>,
-    events: mpsc::UnboundedSender<Event>,
+    events: EventSender,
 ) {
     loop {
         let status = session.status();
@@ -90,7 +90,7 @@ enum Interrupt {
 /// Answers a command received between sessions: everything fails with
 /// [`Error::NotConnected`] at once, except a disconnect, which stops
 /// reconnecting.
-fn between_sessions(command: Option<Command>, events: &mpsc::UnboundedSender<Event>) -> Interrupt {
+fn between_sessions(command: Option<Command>, events: &EventSender) -> Interrupt {
     match command {
         None => Interrupt::Stop,
         Some(Command::Disconnect(reply)) => {
@@ -115,7 +115,7 @@ async fn reconnect(
     credentials: &Arc<Mutex<Credentials>>,
     status: Status,
     commands: &mut mpsc::Receiver<Command>,
-    events: &mpsc::UnboundedSender<Event>,
+    events: &EventSender,
 ) -> Option<Session> {
     let policy = config.reconnect;
     let mut attempt = 0;
@@ -160,6 +160,7 @@ async fn reconnect(
         extra_pause = Duration::ZERO;
         match result {
             Ok(established) => {
+                lock(credentials).forget_unconfirmed();
                 return Some(Session::new(
                     established,
                     Arc::clone(config),
@@ -171,6 +172,12 @@ async fn reconnect(
             Err(Error::LoginRefused(LoginFailureCode::RateLimited)) => {
                 warn!(attempt, "login rate-limited; waiting before the next try");
                 extra_pause = RATE_LIMIT_PAUSE;
+            }
+            Err(Error::LoginRefused(_)) if lock(credentials).try_unconfirmed() => {
+                // a password change whose reply never came did go through
+                info!("old password refused; trying the new one");
+                attempt -= 1;
+                extra_pause = Duration::ZERO;
             }
             Err(Error::LoginRefused(code)) => {
                 warn!(?code, "password refused while reconnecting");

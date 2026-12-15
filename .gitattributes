@@ -10,6 +10,11 @@
 /.claude    export-ignore
 /AGENTS.md  export-ignore
 /CLAUDE.md  export-ignore
+/go         export-ignore
+/java       export-ignore
+/dart       export-ignore
+/flutter    export-ignore
+/REVIEW_PROMPT.md export-ignore
 
 # Prebuilt native libraries for the PHP package.
 /php/lib/** binary

@@ -211,15 +211,37 @@ async fn handshake(mut conn: Connection, config: &Config, status: u32) -> Result
     })
 }
 
-/// Splits `host:port`. A BOS address without a port uses the login port.
+/// Splits `host:port`, `[ipv6]:port`, or a bare host or IPv6 address,
+/// which uses the login port.
 fn split_address(address: &str, config: &Config) -> Result<(String, u16)> {
-    match address.rsplit_once(':') {
-        Some((host, port)) => {
-            let port = port.parse().map_err(|_| unexpected("BOS port"))?;
-            Ok((host.to_owned(), port))
-        }
-        None if !address.is_empty() => Ok((address.to_owned(), config.port)),
-        None => Err(unexpected("BOS address")),
+    let parse_port = |port: &str| port.parse().map_err(|_| unexpected("BOS port"));
+    if let Some(rest) = address.strip_prefix('[') {
+        let (host, after) = rest
+            .split_once(']')
+            .ok_or_else(|| unexpected("BOS address"))?;
+        let port = match after {
+            "" => config.port,
+            _ => parse_port(
+                after
+                    .strip_prefix(':')
+                    .ok_or_else(|| unexpected("BOS address"))?,
+            )?,
+        };
+        return non_empty(host, port);
+    }
+    match address.split_once(':') {
+        // more than one colon: a bare IPv6 address
+        Some((_, rest)) if rest.contains(':') => non_empty(address, config.port),
+        Some((host, port)) => non_empty(host, parse_port(port)?),
+        None => non_empty(address, config.port),
+    }
+}
+
+fn non_empty(host: &str, port: u16) -> Result<(String, u16)> {
+    if host.is_empty() {
+        Err(unexpected("BOS address"))
+    } else {
+        Ok((host.to_owned(), port))
     }
 }
 
@@ -243,5 +265,19 @@ mod tests {
             ("bos.example".into(), 5190)
         );
         assert!(split_address("", &config).is_err());
+        assert_eq!(
+            split_address("[::1]:5191", &config).unwrap(),
+            ("::1".to_owned(), 5191)
+        );
+        assert_eq!(
+            split_address("[::1]", &config).unwrap(),
+            ("::1".to_owned(), config.port)
+        );
+        assert_eq!(
+            split_address("fe80::1", &config).unwrap(),
+            ("fe80::1".to_owned(), config.port)
+        );
+        assert!(split_address("[::1]x", &config).is_err());
+        assert!(split_address("host:port", &config).is_err());
     }
 }

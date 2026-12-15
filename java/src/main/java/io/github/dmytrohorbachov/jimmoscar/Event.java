@@ -23,6 +23,7 @@ public final class Event {
     public static final String TYPE_RATE_LIMITED = "rate_limited";
     public static final String TYPE_DISCONNECTED = "disconnected";
     public static final String TYPE_RECONNECTING = "reconnecting";
+    public static final String TYPE_EVENTS_DROPPED = "events_dropped";
 
     private final Map<String, Object> data;
 

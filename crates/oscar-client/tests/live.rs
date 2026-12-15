@@ -367,13 +367,31 @@ async fn full_scenario() {
 async fn change_password() {
     let (server, _serial) = skip_without_server!();
     let (carol, _events) = login(&server, 100_003, "pw100003").await;
+    // the test server has no TLS
+    assert!(matches!(
+        carol.change_password("newpw03").await,
+        Err(Error::InvalidArgument(_))
+    ));
+    carol.disconnect().await.unwrap();
+
+    let login_plain = |password: &'static str| {
+        Client::connect(
+            config(&server).with_password_change_without_tls(true),
+            Credentials::new(uin(100_003), password),
+        )
+    };
+    let (carol, _events) = login_plain("pw100003").await.expect("login");
+    assert!(matches!(
+        carol.change_password("пароль1").await,
+        Err(Error::InvalidArgument(_))
+    ));
     carol
         .change_password("newpw03")
         .await
         .expect("change password");
     carol.disconnect().await.unwrap();
 
-    let (carol, _events) = login(&server, 100_003, "newpw03").await;
+    let (carol, _events) = login_plain("newpw03").await.expect("login");
     carol
         .change_password("pw100003")
         .await

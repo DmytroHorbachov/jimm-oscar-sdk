@@ -33,7 +33,7 @@ use super::command::{Command, FeedbagOp, FeedbagOutcome, Reply};
 use crate::config::Config;
 use crate::domain::{FeedbagChange, Message, MessageKind, Presence, Roster, Uin};
 use crate::error::{Error, Result};
-use crate::event::{DisconnectReason, Event};
+use crate::event::{DisconnectReason, Event, EventSender};
 use crate::login::Established;
 use crate::transport::{BoxStream, FrameReader, FrameWriter, RawSnac, TOO_LARGE};
 
@@ -83,7 +83,7 @@ pub(crate) struct Session {
     reader_task: JoinHandle<()>,
     roster: Roster,
     status: Status,
-    events: mpsc::UnboundedSender<Event>,
+    events: EventSender,
     pending: HashMap<u32, Tracked>,
     feedbag_queue: VecDeque<(FeedbagOp, Reply<FeedbagOutcome>)>,
     feedbag_in_flight: Option<InFlight>,
@@ -104,7 +104,7 @@ impl Session {
         config: Arc<Config>,
         uin: Uin,
         status: Status,
-        events: mpsc::UnboundedSender<Event>,
+        events: EventSender,
     ) -> Self {
         let Established {
             conn,
@@ -145,6 +145,17 @@ impl Session {
         }
     }
 
+    /// Sends the signoff frame, then reads until the server closes the
+    /// connection. Closing a socket with unread data resets it, and the
+    /// server would see an error instead of a clean sign-off.
+    async fn sign_off(&mut self) {
+        if self.writer.send_signoff().await.is_err() {
+            return;
+        }
+        let drain = async { while let Some(Ok(Some(_))) = self.frames.recv().await {} };
+        let _ = tokio::time::timeout(SIGN_OFF_DRAIN, drain).await;
+    }
+
     async fn drive(&mut self, commands: &mut mpsc::Receiver<Command>) -> DisconnectReason {
         self.emit(Event::Connected {
             uin: self.uin,
@@ -181,11 +192,11 @@ impl Session {
                 },
                 command = commands.recv() => match command {
                     None => {
-                        let _ = self.writer.send_signoff().await;
+                        self.sign_off().await;
                         return DisconnectReason::Requested;
                     }
                     Some(Command::Disconnect(reply)) => {
-                        let _ = self.writer.send_signoff().await;
+                        self.sign_off().await;
                         let _ = reply.send(Ok(()));
                         return DisconnectReason::Requested;
                     }
@@ -799,6 +810,9 @@ fn fail_pending(pending: Pending, error: impl Fn() -> Error) {
         Pending::OfflineFetch | Pending::Resync => {}
     }
 }
+
+/// How long [`Session::sign_off`] waits for the server to close.
+const SIGN_OFF_DRAIN: Duration = Duration::from_secs(2);
 
 async fn read_frames(mut reader: FrameReader<ReadHalf<BoxStream>>, tx: mpsc::Sender<FrameResult>) {
     loop {

@@ -68,14 +68,20 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.1.0" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.3.0" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
 | `with_offline_messages(bool)` | on | fetch offline messages after sign-on |
 | `with_reconnect(ReconnectPolicy)` | on, 1 s → 1 min | reconnecting, see [section 12](#12-connection-drops) |
+| `with_password_change_without_tls(bool)` | off | allow `change_password` without TLS |
 
-The password in `Credentials` never reaches logs: `Debug` prints `***`.
+The password in `Credentials` never reaches logs: `Debug` prints `<redacted>`.
+
+**Use TLS outside a test setup.** Without it the password itself is not sent,
+but someone who records the traffic can recover a 6–8 character password from
+the login exchange offline, and can take over the session with the cookie that
+travels in the open. Messages are not encrypted either.
 
 Signing off:
 
@@ -123,6 +129,7 @@ while let Some(event) = events.recv().await {
 | `AddedBy` | someone added you to their list without asking |
 | `RateLimited` | you send too often, the server starts throttling |
 | `Reconnecting` | the SDK is reconnecting; the next attempt is in `delay` |
+| `EventsDropped` | events were not read in time: at most `EVENT_QUEUE_LIMIT` (10 000) wait, the oldest `count` were dropped; reload the roster |
 | `Disconnected` | the connection is gone; the cause is in `reason` |
 
 Do not do long work in the event loop: while it is stuck, events pile up in
@@ -330,8 +337,14 @@ Password:
 client.change_password("newpass").await?;
 ```
 
-The ICQ server accepts passwords of 6 to 8 characters. The new password is used
-for reconnecting right away.
+The ICQ server accepts passwords of 6 to 8 ASCII characters. The new password
+is used for reconnecting right away.
+
+The new password is sent in clear text, so without TLS `change_password` fails
+with `InvalidArgument` unless `with_password_change_without_tls(true)` allows
+it. If no reply comes (for example `Timeout`), the server may have changed the
+password anyway: the SDK keeps both, and if the old one is refused on a
+reconnect, it signs on with the new one.
 
 ## 11. Avatars
 

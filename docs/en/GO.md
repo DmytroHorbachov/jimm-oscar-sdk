@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.2.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.3.0
 ```
 
 The library is looked for in this order:
@@ -60,6 +60,14 @@ client reconnects by itself and reports `disconnected` and `reconnecting`.
 A `Client` is safe for concurrent use: one goroutine may poll while others
 send. Every call blocks its goroutine until the server answers.
 
+Always `Close` a client. One that is dropped without `Close` is signed off
+when the garbage collector finds it, which may be much later. Until then it
+stays online and keeps up to 10 000 unread events (then the oldest are
+dropped and an `events_dropped` event says how many).
+
+`Load(path)` must come before the first `Connect`; once the library is
+loaded, `Load` with another path returns `ErrInvalidArgument`.
+
 ## Options
 
 | Field | Default | Meaning |
@@ -71,6 +79,10 @@ send. Every call blocks its goroutine until the server answers.
 | `AutoReconnect` | `true` | reconnect after network failures; set with `jimmoscar.Bool(false)` |
 | `RequestTimeoutMs` | `20000` | how long to wait for a server answer; at least 100 |
 | `FetchOfflineMessages` | `true` | download offline messages after sign-on |
+| `AllowPasswordChangeWithoutTLS` | `false` | let `ChangePassword` run without TLS, sending the new password in clear text |
+
+Use TLS outside a test setup: without it a recorded login can be cracked
+offline and the session taken over ([PHP.md](PHP.md#connecting)).
 
 ## Events
 
@@ -80,6 +92,7 @@ one of the `Event*` constants. The fields per type are the same as in
 [PHP.md](PHP.md#events): `connected` (`UIN`, `Status`), `message` (`Sender`,
 `Text`, `Kind`, `SentAt`, `Offline`), `typing` (`UIN`, `State`),
 `disconnected` (`Reason`, `Message`), `reconnecting` (`Attempt`, `DelayMs`),
+`events_dropped` (`Count`),
 `roster_loaded`/`roster_changed` (`Roster`), `presence_changed` (`UIN`,
 `Presence`) and so on. `Event.Raw` keeps the whole JSON object.
 
@@ -100,7 +113,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `SearchByUIN`, `SearchByEmail`, `SearchByName` | directory |
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | own profile |
-| `ChangePassword(password)` | 6–8 bytes |
+| `ChangePassword(password)` | 6–8 ASCII characters; needs TLS or `AllowPasswordChangeWithoutTLS` |
 | `SetAvatar(image) (*AvatarRef, error)`, `FetchAvatar(uin, ref)` | avatars |
 | `Call(method, args, out)` | any native method by name (see [PHP.md](PHP.md#methods)) |
 | `Close()` | sign off; safe to call twice |

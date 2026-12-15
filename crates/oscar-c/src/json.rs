@@ -557,6 +557,9 @@ pub enum Event {
         reason: &'static str,
         message: Option<String>,
     },
+    EventsDropped {
+        count: u64,
+    },
     Reconnecting {
         attempt: u32,
         delay_ms: u64,
@@ -627,6 +630,7 @@ impl Event {
                 };
                 Self::Disconnected { reason, message }
             }
+            E::EventsDropped { count } => Self::EventsDropped { count },
             E::Reconnecting { attempt, delay } => Self::Reconnecting {
                 attempt,
                 delay_ms: u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),

@@ -17,6 +17,7 @@ package jimmoscar
 import (
 	"context"
 	"encoding/base64"
+	"runtime"
 	"sync/atomic"
 	"time"
 )
@@ -50,7 +51,19 @@ func Connect(host string, port uint16, uin uint32, password string, opts *Option
 	if err := nativeConnect(args, &out); err != nil {
 		return nil, err
 	}
-	return &Client{handle: out.Handle, uin: out.UIN}, nil
+	c := &Client{handle: out.Handle, uin: out.UIN}
+	// A client dropped without Close would stay connected and reconnect
+	// forever; sign it off when the garbage collector finds it.
+	runtime.SetFinalizer(c, (*Client).finalize)
+	return c, nil
+}
+
+func (c *Client) finalize() {
+	if !c.closed.Swap(true) {
+		handle := c.handle
+		// do not hold up the finalizer goroutine with the sign-off
+		go func() { _ = nativeClose(handle) }()
+	}
 }
 
 // UIN is the account's own UIN.
@@ -73,7 +86,9 @@ func (c *Client) Poll(timeout time.Duration, maxEvents int) ([]Event, error) {
 		ms = 1 << 31
 	}
 	var events []Event
-	if err := nativePoll(c.handle, uint32(ms), uint32(maxEvents), &events); err != nil {
+	err := nativePoll(c.handle, uint32(ms), uint32(maxEvents), &events)
+	runtime.KeepAlive(c) // no finalizer while the native call runs
+	if err != nil {
 		return nil, err
 	}
 	return events, nil
@@ -108,11 +123,14 @@ func isClosed(err error) bool {
 	return ok && e.Kind == KindClosed
 }
 
-// Close signs off. It is safe to call more than once.
+// Close signs off. It is safe to call more than once. A client that is
+// dropped without Close is signed off when the garbage collector finds it,
+// which may be much later: close clients explicitly.
 func (c *Client) Close() error {
 	if c.closed.Swap(true) {
 		return nil
 	}
+	runtime.SetFinalizer(c, nil)
 	return nativeClose(c.handle)
 }
 
@@ -123,7 +141,9 @@ func (c *Client) Call(method string, args any, out any) error {
 	if c.closed.Load() {
 		return &Error{Kind: KindClosed, Message: "client is closed"}
 	}
-	return nativeCall(c.handle, method, args, out)
+	err := nativeCall(c.handle, method, args, out)
+	runtime.KeepAlive(c)
+	return err
 }
 
 type m = map[string]any
@@ -303,7 +323,9 @@ func (c *Client) UpdateNotes(notes string) error {
 	return c.Call("update_notes", m{"notes": notes}, nil)
 }
 
-// ChangePassword changes the password: 6 to 8 bytes.
+// ChangePassword changes the password: 6 to 8 ASCII characters. It needs
+// TLS, or Options.AllowPasswordChangeWithoutTLS: the new password is sent in
+// clear text.
 func (c *Client) ChangePassword(password string) error {
 	return c.Call("change_password", m{"password": password}, nil)
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -29,16 +30,25 @@ abstract final class JimmOscar {
 /// ```
 ///
 /// Every call runs on a helper isolate, so the native library's blocking
-/// calls never stop the UI. The connection lives in a background thread of
-/// the native library; after a network failure the client reconnects by
-/// itself and reports `disconnected` and `reconnecting` events. Every method
-/// throws [OscarException] on failure.
+/// calls never stop the UI; [poll] and [events] use one long-lived isolate
+/// per client. The connection lives in a background thread of the native
+/// library; after a network failure the client reconnects by itself and
+/// reports `disconnected` and `reconnecting` events. Every method throws
+/// [OscarException] on failure.
+///
+/// Close every client. One that is dropped without [close] is signed off
+/// when the garbage collector finds it, which may be much later or never.
 class JimmClient {
-  JimmClient._(this._handle, this.uin, this._path);
+  JimmClient._(this._handle, this.uin, this._path) {
+    _finalizer.attach(this, _Native(_handle, _path, _poller), detach: this);
+  }
 
   final int _handle;
   final String? _path;
+  final _Poller _poller = _Poller();
   bool _closed = false;
+
+  static final _finalizer = Finalizer<_Native>((n) => n.release());
 
   /// Own UIN.
   final int uin;
@@ -66,9 +76,8 @@ class JimmClient {
   /// the client has stopped for good.
   Future<List<OscarEvent>> poll({Duration timeout = const Duration(seconds: 1), int maxEvents = 100}) async {
     _ensureOpen();
-    final handle = _handle, path = _path;
     final ms = timeout.inMilliseconds.clamp(0, 0x7fffffff);
-    final raw = await Isolate.run(() => NativeApi.load(path).poll(handle, ms, maxEvents)) as List<Object?>;
+    final raw = await _poller.poll(_path, _handle, ms, maxEvents) as List<Object?>;
     return [for (final e in raw) OscarEvent(e as Map<String, Object?>)];
   }
 
@@ -92,8 +101,13 @@ class JimmClient {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _finalizer.detach(this);
     final handle = _handle, path = _path;
-    await Isolate.run(() => NativeApi.load(path).close(handle));
+    try {
+      await Isolate.run(() => NativeApi.load(path).close(handle));
+    } finally {
+      _poller.stop();
+    }
   }
 
   /// Calls a native method by name, for methods this class does not wrap.
@@ -204,7 +218,9 @@ class JimmClient {
   /// Sets "about me".
   Future<void> updateNotes(String notes) => call('update_notes', {'notes': notes});
 
-  /// Changes the password: 6 to 8 bytes.
+  /// Changes the password: 6 to 8 ASCII characters. Needs TLS, or
+  /// [ConnectOptions.allowPasswordChangeWithoutTls]: the new password is
+  /// sent in clear text.
   Future<void> changePassword(String password) => call('change_password', {'password': password});
 
   /// Uploads and sets the avatar (JPEG, GIF or PNG up to 64 KiB); returns its reference.
@@ -223,4 +239,110 @@ class JimmClient {
 
   static Future<List<Map<String, Object?>>> _list(Future<Object?> f) async =>
       [for (final e in (await f) as List<Object?>) e as Map<String, Object?>];
+}
+
+/// What the finalizer needs to sign off a dropped client; must not refer to
+/// the client.
+class _Native {
+  _Native(this.handle, this.path, this.poller);
+
+  final int handle;
+  final String? path;
+  final _Poller poller;
+
+  void release() {
+    final handle = this.handle, path = this.path;
+    poller.stop();
+    Isolate.run(() => NativeApi.load(path).close(handle)).ignore();
+  }
+}
+
+/// One helper isolate that runs `jimm_poll` for a client, so listening does
+/// not start a new isolate every half second. Started on the first poll.
+class _Poller {
+  Future<SendPort>? _worker;
+  RawReceivePort? _replies;
+  final _pending = <int, Completer<Object?>>{};
+  var _nextId = 0;
+  var _stopped = false;
+
+  Future<Object?> poll(String? path, int handle, int timeoutMs, int max) async {
+    if (_stopped) throw OscarException(ErrorKind.closed, 'client is closed');
+    final worker = await (_worker ??= _start(path));
+    final id = _nextId++;
+    final done = Completer<Object?>();
+    _pending[id] = done;
+    _replies!.keepIsolateAlive = true;
+    worker.send((id, handle, timeoutMs, max));
+    return done.future;
+  }
+
+  Future<SendPort> _start(String? path) {
+    final started = Completer<SendPort>();
+    final replies = RawReceivePort();
+    _replies = replies;
+    replies.handler = (Object? message) {
+      if (message is SendPort) {
+        started.complete(message);
+        return;
+      }
+      if (message == null) {
+        // the helper isolate stopped; every poll sent before was answered
+        _failPending();
+        replies.close();
+        return;
+      }
+      final (id, ok, value) = message as (int, bool, Object?);
+      final done = _pending.remove(id);
+      if (_pending.isEmpty) replies.keepIsolateAlive = false;
+      if (done == null) return;
+      if (ok) {
+        done.complete(value);
+      } else {
+        done.completeError(value!);
+      }
+    };
+    Isolate.spawn(_pollerMain, (replies.sendPort, path), errorsAreFatal: false).then((_) {}, onError: (Object e) {
+      if (!started.isCompleted) started.completeError(e);
+    });
+    return started.future;
+  }
+
+  /// Ends the helper isolate once the polls in flight finish.
+  void stop() {
+    if (_stopped) return;
+    _stopped = true;
+    final worker = _worker;
+    if (worker == null) return;
+    worker.then((port) => port.send(null), onError: (_) {
+      _failPending();
+      _replies?.close();
+    });
+  }
+
+  void _failPending() {
+    for (final done in _pending.values) {
+      done.completeError(OscarException(ErrorKind.closed, 'client is closed'));
+    }
+    _pending.clear();
+  }
+}
+
+void _pollerMain((SendPort, String?) start) {
+  final (replies, path) = start;
+  final requests = RawReceivePort();
+  requests.handler = (Object? message) {
+    if (message == null) {
+      requests.close();
+      replies.send(null);
+      return;
+    }
+    final (id, handle, timeoutMs, max) = message as (int, int, int, int);
+    try {
+      replies.send((id, true, NativeApi.load(path).poll(handle, timeoutMs, max)));
+    } on Object catch (e) {
+      replies.send((id, false, e));
+    }
+  };
+  replies.send(requests.sendPort);
 }

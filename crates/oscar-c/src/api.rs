@@ -88,6 +88,10 @@ fn default_timeout() -> u64 {
 
 /// Arguments of `connect`.
 #[derive(Deserialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off options of the JSON API"
+)]
 struct ConnectOptions {
     host: String,
     port: u16,
@@ -105,6 +109,8 @@ struct ConnectOptions {
     request_timeout_ms: u64,
     #[serde(default = "default_true")]
     fetch_offline_messages: bool,
+    #[serde(default)]
+    allow_password_change_without_tls: bool,
 }
 
 /// Signs on and registers the client. Returns `{"handle": n, "uin": n}`.
@@ -118,6 +124,7 @@ pub fn connect(options: &str) -> Result<Value> {
         .with_tls(o.tls)
         .with_request_timeout(Duration::from_millis(o.request_timeout_ms))
         .with_offline_messages(o.fetch_offline_messages)
+        .with_password_change_without_tls(o.allow_password_change_without_tls)
         .with_legacy_charset(match o.legacy_charset {
             json::LegacyCharset::Windows1251 => sdk::LegacyCharset::Windows1251,
             json::LegacyCharset::Latin1 => sdk::LegacyCharset::Latin1,
@@ -194,16 +201,17 @@ pub fn poll(handle: u64, timeout: Duration, max: usize) -> Result<Value> {
 
 /// Signs off and forgets the handle. Closing twice is not an error.
 pub fn close(handle: u64) -> Result<Value> {
+    if same_process().is_err() {
+        // After fork() the lock may have been copied held by a thread that
+        // does not exist here, and dropping the client would wake the
+        // parent's runtime through inherited descriptors. Touch nothing;
+        // the process exit cleans up.
+        return Ok(Value::Null);
+    }
     let removed = CLIENTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&handle);
-    if same_process().is_err() {
-        // After fork() dropping the client would wake the parent's runtime
-        // through inherited descriptors. Leave it to the process exit.
-        std::mem::forget(removed);
-        return Ok(Value::Null);
-    }
     if let Some(session) = removed {
         // Already disconnected is fine: the goal is reached either way.
         match RUNTIME.block_on(session.client.disconnect()) {

@@ -52,6 +52,6 @@ pub use domain::{
     WorkInfo,
 };
 pub use error::{Error, Result};
-pub use event::{DisconnectReason, Event, Events, TypingState};
+pub use event::{DisconnectReason, EVENT_QUEUE_LIMIT, Event, Events, TypingState};
 pub use oscar_proto::messages::auth::{ClientIdentity, LoginFailureCode};
 pub use oscar_proto::{LegacyCharset, Status};

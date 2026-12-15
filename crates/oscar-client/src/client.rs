@@ -57,6 +57,7 @@ pub struct Client {
     uin: Uin,
     timeout: Duration,
     legacy: oscar_proto::LegacyCharset,
+    password_change_allowed: bool,
 }
 
 impl Client {
@@ -67,10 +68,11 @@ impl Client {
     /// background (see [`crate::ReconnectPolicy`]).
     pub async fn connect(config: Config, credentials: Credentials) -> Result<(Self, Events)> {
         let (command_tx, command_rx) = mpsc::channel(256);
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (event_tx, events) = crate::event::queue(crate::event::EVENT_QUEUE_LIMIT);
         let uin = credentials.uin;
         let timeout = config.request_timeout;
         let legacy = config.legacy_charset;
+        let password_change_allowed = config.tls || config.allow_password_change_without_tls;
         let credentials = Arc::new(Mutex::new(credentials));
         session::spawn(
             Arc::new(config),
@@ -85,8 +87,9 @@ impl Client {
             uin,
             timeout,
             legacy,
+            password_change_allowed,
         };
-        Ok((client, Events(event_rx)))
+        Ok((client, events))
     }
 
     /// Own UIN.
@@ -465,21 +468,35 @@ impl Client {
 
     /// Changes the password. Reconnects afterwards use the new one.
     ///
-    /// The server accepts 6 to 8 bytes, so in practice 6 to 8 ASCII
-    /// characters; anything else fails with [`Error::InvalidArgument`].
+    /// The server accepts 6 to 8 ASCII characters; anything else fails with
+    /// [`Error::InvalidArgument`]. The new password is sent in clear text,
+    /// so without TLS this fails with [`Error::InvalidArgument`] unless
+    /// [`crate::Config::with_password_change_without_tls`] allows it.
+    ///
+    /// If the reply does not come (an error such as [`Error::Timeout`]), the
+    /// server may have changed the password anyway. The SDK then keeps both:
+    /// when the old one is refused on a reconnect, it signs on with the new
+    /// one.
     pub async fn change_password(&self, new_password: &str) -> Result<()> {
-        if !(6..=8).contains(&new_password.len()) {
+        if !self.password_change_allowed {
             return Err(Error::InvalidArgument(
-                "password must be 6 to 8 bytes (ASCII characters)",
+                "changing the password needs TLS: the new password is sent in clear text \
+                 (allow it with the password-change-without-TLS option)",
             ));
         }
+        if !(6..=8).contains(&new_password.len()) || !new_password.is_ascii() {
+            return Err(Error::InvalidArgument(
+                "password must be 6 to 8 ASCII characters",
+            ));
+        }
+        supervisor_lock(&self.credentials).begin_password_change(new_password.to_owned());
         let replies = self
             .icq(icq::Request::SetPassword {
-                password: new_password.to_owned(),
+                password: new_password.into(),
             })
             .await?;
         expect_ack(&replies, icq_c::META_REPLY_SET_PASSWORD)?;
-        supervisor_lock(&self.credentials).set_password(new_password.to_owned());
+        supervisor_lock(&self.credentials).confirm_password_change();
         Ok(())
     }
 
