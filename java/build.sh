@@ -19,8 +19,12 @@ VERSION="$(sed -n "s:.*<version>\(.*\)</version>.*:\1:p" "$DIR/pom.xml" | sed -n
 
 if [ ! -f "$JNA_JAR" ]; then
   mkdir -p "$(dirname "$JNA_JAR")"
-  curl -fsSL --retry 5 --retry-delay 10 -o "$JNA_JAR.part" \
-    "https://repo1.maven.org/maven2/net/java/dev/jna/jna/$JNA_VERSION/jna-$JNA_VERSION.jar"
+  # Maven Central answers 429 to busy CI runners; Google's mirror serves the
+  # same files, and the checksum below checks whichever one answered.
+  for repo in https://repo1.maven.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+    curl -fsSL --retry 3 --retry-delay 5 -o "$JNA_JAR.part" \
+      "$repo/net/java/dev/jna/jna/$JNA_VERSION/jna-$JNA_VERSION.jar" && break
+  done
   mv "$JNA_JAR.part" "$JNA_JAR"
 fi
 if [ "$(shasum -a 1 "$JNA_JAR" | cut -d' ' -f1)" != "$JNA_SHA1" ]; then
