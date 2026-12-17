@@ -1136,6 +1136,13 @@ impl JimmClient {
         Ok(self.inner.set_idle(Duration::from_secs(seconds)).await?)
     }
 
+    /// Reports the presence of users who are not contacts until the
+    /// connection ends; call it again after a reconnect.
+    pub async fn watch_presence(&self, uins: Vec<u32>) -> Result<()> {
+        let uins = uins.into_iter().map(uin).collect::<Result<Vec<_>>>()?;
+        Ok(self.inner.watch_presence(&uins).await?)
+    }
+
     /// Sends a text message.
     pub async fn send_message(&self, to: u32, text: String) -> Result<()> {
         Ok(self.inner.send_message(uin(to)?, text).await?)

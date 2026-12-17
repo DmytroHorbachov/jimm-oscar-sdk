@@ -239,6 +239,7 @@ A UIN is always an integer.
 | `Client::xStatuses(): array` | every mood: `id`, `label` (no connection needed) |
 | `sendMessage(int $to, string $text)` | send a message: up to 8000 bytes as encoded on the wire, that is ~8000 Latin letters or ~4000 Cyrillic characters; longer gives `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | "typing…" |
+| `watchPresence(array $uins)` | presence of people who are not contacts, until the connection ends: call it again on `connected` |
 | `roster(): array` | contact list with statuses |
 | `addContact(int $uin, int $groupId, ?string $alias = null, string $authMessage = ''): string` | add a contact; returns `added` or `authorization_requested` |
 | `removeContact(int $uin)` | remove a contact |

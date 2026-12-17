@@ -102,6 +102,12 @@ $read = waitFor($bob, fn ($e) => $e['type'] === 'status_requested');
 check($read !== null && $read['what'] === 'x_status' && $read['uin'] === 100001, 'status requested event');
 $bob->setAwayMessage('');
 check($alice->fetchAwayMessage(100002) === null, 'away message cleared');
+// new accounts require authorization, which hides them; the search waits until the server got that
+$bob->preAuthorize(100001);
+$bob->searchByUin(100001);
+$alice->watchPresence([100002]);
+$seen = waitFor($alice, fn ($e) => $e['type'] === 'presence_changed' && $e['uin'] === 100002);
+check($seen !== null && $seen['presence']['online'] === true, 'presence of a user who is not a contact');
 $bob->setStatusText('снова из PHP');
 $bob->setXStatus(null);
 throws(InvalidArgumentException::class, fn () => $bob->setXStatus(36), 'x-status 36');

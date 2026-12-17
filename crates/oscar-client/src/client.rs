@@ -7,6 +7,7 @@ use oscar_proto::Status;
 use oscar_proto::consts::{bart as bart_c, icq as icq_c};
 use oscar_proto::identity::XStatus;
 use oscar_proto::messages::bart::DownloadQuery;
+use oscar_proto::messages::buddy::AddBuddies;
 use oscar_proto::messages::feedbag::{
     PreAuthorize, RemoveMe, RequestAuthorization, RespondAuthorization,
 };
@@ -247,6 +248,26 @@ impl Client {
     pub async fn set_idle(&self, idle: Duration) -> Result<()> {
         let seconds = u32::try_from(idle.as_secs()).unwrap_or(u32::MAX);
         self.send(&IdleNotification { seconds }).await
+    }
+
+    /// Reports the presence of users who are not contacts, as
+    /// [`crate::Event::PresenceChanged`]: at once for those online, then on
+    /// every change. The contact list does not change and the users are not
+    /// told.
+    ///
+    /// Lasts until the connection ends: after a reconnect call it again on
+    /// [`crate::Event::Connected`]. The server ignores users who require
+    /// authorization and have not granted it. An invisible user is reported
+    /// only as [`Presence::Offline`](crate::Presence::Offline) when they leave.
+    pub async fn watch_presence(&self, uins: &[Uin]) -> Result<()> {
+        // about 1 KB each: well under the size limit of one packet
+        for part in uins.chunks(100) {
+            self.send(&AddBuddies {
+                screen_names: part.iter().map(ToString::to_string).collect(),
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     // ---- messages ---------------------------------------------------------

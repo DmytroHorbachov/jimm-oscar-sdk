@@ -256,6 +256,11 @@ struct UinArg {
 }
 
 #[derive(Deserialize)]
+struct UinsArg {
+    uins: Vec<u32>,
+}
+
+#[derive(Deserialize)]
 struct StatusArgs {
     status: json::Status,
 }
@@ -481,6 +486,12 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
         "set_idle" => {
             let a: IdleArgs = parse(args)?;
             c.set_idle(Duration::from_secs(a.seconds)).await?;
+            done
+        }
+        "watch_presence" => {
+            let a: UinsArg = parse(args)?;
+            let uins = a.uins.into_iter().map(uin).collect::<Result<Vec<_>>>()?;
+            c.watch_presence(&uins).await?;
             done
         }
         "send_message" => {

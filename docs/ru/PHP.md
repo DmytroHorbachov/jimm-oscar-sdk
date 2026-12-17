@@ -237,6 +237,7 @@ UIN везде — целое число.
 | `Client::xStatuses(): array` | все x-статусы: `id`, `label` (без подключения) |
 | `sendMessage(int $to, string $text)` | отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | «печатает…» |
+| `watchPresence(array $uins)` | статусы людей не из контакт-листа, пока живо соединение: после переподключения вызвать снова на `connected` |
 | `roster(): array` | контакт-лист со статусами |
 | `addContact(int $uin, int $groupId, ?string $alias = null, string $authMessage = ''): string` | добавить контакт; вернёт `added` или `authorization_requested` |
 | `removeContact(int $uin)` | удалить контакт |

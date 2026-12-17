@@ -6,6 +6,7 @@
 
 pub mod auth;
 pub mod bart;
+pub mod buddy;
 pub mod feedbag;
 pub mod icbm;
 pub mod icq;
@@ -17,7 +18,7 @@ pub mod user_info;
 use crate::buf::{Reader, Writer};
 use crate::charset::LegacyCharset;
 use crate::consts::{
-    bart as bart_c, bucp, buddy, family, feedbag as fb, icbm as icbm_c, icq as icq_c,
+    bart as bart_c, bucp, buddy as buddy_c, family, feedbag as fb, icbm as icbm_c, icq as icq_c,
     locate as loc, oservice as os,
 };
 use crate::error::Result;
@@ -196,8 +197,10 @@ pub fn decode(header: &Header, body: &[u8], legacy: LegacyCharset) -> Result<Inc
         (family::LOCATE, loc::USER_INFO_REPLY) => {
             I::UserInfo(locate::UserInfoReply::decode(&mut r)?)
         }
-        (family::BUDDY, buddy::ARRIVED) => I::BuddyArrived(user_info::UserInfo::decode(&mut r)?),
-        (family::BUDDY, buddy::DEPARTED) => I::BuddyDeparted(user_info::UserInfo::decode(&mut r)?),
+        (family::BUDDY, buddy_c::ARRIVED) => I::BuddyArrived(user_info::UserInfo::decode(&mut r)?),
+        (family::BUDDY, buddy_c::DEPARTED) => {
+            I::BuddyDeparted(user_info::UserInfo::decode(&mut r)?)
+        }
 
         (family::ICBM, icbm_c::PARAMETER_REPLY) => I::IcbmParams,
         (family::ICBM, icbm_c::CHANNEL_MSG_TO_CLIENT) => {

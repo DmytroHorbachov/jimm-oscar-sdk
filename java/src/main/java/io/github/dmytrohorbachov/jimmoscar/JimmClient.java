@@ -4,12 +4,14 @@ import java.lang.ref.Cleaner;
 import java.lang.ref.Reference;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /**
  * A signed-on ICQ account.
@@ -274,6 +276,15 @@ public final class JimmClient implements AutoCloseable {
     /** Sends a "typing…" notification. */
     public void setTyping(long to, TypingState state) {
         call("set_typing", args("to", to, "state", state));
+    }
+
+    /**
+     * Reports the presence of users who are not contacts, as presence events,
+     * until the connection ends: call it again after a reconnect. The contact
+     * list does not change.
+     */
+    public void watchPresence(long... uins) {
+        call("watch_presence", args("uins", Arrays.stream(uins).boxed().collect(Collectors.toList())));
     }
 
     // ---- contact list ------------------------------------------------------

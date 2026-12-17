@@ -16,20 +16,20 @@ Jar прикреплён к каждому релизу на GitHub (`jimm-oscar
 Добавьте его вместе с JNA в class path:
 
 ```sh
-java -cp jimm-oscar-0.5.0.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.6.0.jar:jna-5.17.0.jar:. MyBot
 ```
 
 С Maven установите jar в локальный репозиторий и подключите зависимость:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.5.0.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.6.0.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 
@@ -94,7 +94,8 @@ description)`, `awayMessage`, `rosterCache(byte[])`.
 ## Методы
 
 Тот же набор, что в PHP, с именами в стиле Java: `setStatus(Status)`,
-`setIdle`, `sendMessage(long to, String text)`, `setTyping`, `roster()`,
+`setIdle`, `sendMessage(long to, String text)`, `setTyping`,
+`watchPresence(long...)`, `roster()`,
 `addContact`, `removeContact`, `renameContact`, `moveContact`, `addGroup`,
 `renameGroup`, `removeGroup`, `requestAuthorization`, `respondAuthorization`,
 `preAuthorize`, `removeSelfFrom`, `addToList`, `removeFromList`,

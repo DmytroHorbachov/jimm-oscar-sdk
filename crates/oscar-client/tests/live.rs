@@ -708,6 +708,30 @@ async fn extra_cases() {
     })
     .await;
 
+    // -- presence without a contact ------------------------------------------
+    assert!(bob.roster().await.unwrap().contact(carol_uin).is_none());
+    // new accounts require authorization, which hides their presence; the
+    // search waits until the server got the grant
+    carol.pre_authorize(bob_uin).await.expect("pre-authorize");
+    carol
+        .search(SearchQuery::Uin(bob_uin))
+        .await
+        .expect("search");
+    bob.watch_presence(&[carol_uin]).await.expect("watch");
+    wait_for(
+        &mut bob_events,
+        "carol, who is not a contact",
+        |e| match e {
+            Event::PresenceChanged {
+                uin,
+                presence: Presence::Online(_),
+            } if uin == carol_uin => Some(()),
+            _ => None,
+        },
+    )
+    .await;
+    assert!(bob.roster().await.unwrap().contact(carol_uin).is_none());
+
     // -- invisible list ------------------------------------------------------
     carol
         .add_to_list(ListKind::Invisible, bob_uin)
@@ -748,6 +772,20 @@ async fn extra_cases() {
     bob.remove_self_from(carol_uin).await.expect("remove self");
     carol.remove_contact(bob_uin).await.ok();
     carol.remove_group(group).await.expect("remove group");
-    carol.disconnect().await.unwrap();
+    // invisible is offline to others; leaving after that is still reported
+    carol.set_status(Status::Invisible).await.expect("hide");
+    for what in ["carol hides", "carol leaves"] {
+        wait_for(&mut bob_events, what, |e| match e {
+            Event::PresenceChanged {
+                uin,
+                presence: Presence::Offline,
+            } if uin == carol_uin => Some(()),
+            _ => None,
+        })
+        .await;
+        if what == "carol hides" {
+            carol.disconnect().await.unwrap();
+        }
+    }
     bob.disconnect().await.unwrap();
 }

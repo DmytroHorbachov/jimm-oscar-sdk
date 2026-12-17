@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.6.0
 ```
 
 The library is looked for in this order:
@@ -114,6 +114,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
 | `SetTyping(to, TypingState)` | "typing…" |
+| `WatchPresence(uins...)` | presence of people who are not contacts, until the connection ends: call it again on `EventConnected` |
 | `Roster() (*Roster, error)` | contact list with presence |
 | `AddContact(uin, groupID, alias, authMessage) (string, error)` | returns `added` or `authorization_requested` |
 | `RemoveContact`, `RenameContact`, `MoveContact` | contacts |

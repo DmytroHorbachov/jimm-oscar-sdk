@@ -112,6 +112,12 @@ public final class LiveTest {
             bob.setXStatusText("", "");
             bob.setAwayMessage("");
             check(alice.fetchAwayMessage(100002) == null, "away message cleared");
+            // new accounts require authorization, which hides them; the search waits until the server got that
+            bob.preAuthorize(100001);
+            bob.searchByUin(100001);
+            alice.watchPresence(100002);
+            check(waitFor(alice, e -> "presence_changed".equals(e.type()) && e.uin() == 100002) != null,
+                    "presence of a user who is not a contact");
             bob.setStatusText("снова из Java");
             bob.setXStatus(null);
             throwsKind(ErrorKind.INVALID_ARGUMENT, () -> bob.setXStatus(36), "x-status 36");

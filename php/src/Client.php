@@ -257,6 +257,18 @@ final class Client
         $this->call('set_typing', ['to' => $to, 'state' => $state->value]);
     }
 
+    /**
+     * Reports the presence of users who are not contacts, as
+     * `presence_changed` events, until the connection ends: call it again
+     * after a reconnect. The contact list does not change.
+     *
+     * @param list<int> $uins
+     */
+    public function watchPresence(array $uins): void
+    {
+        $this->call('watch_presence', ['uins' => array_values($uins)]);
+    }
+
     // ---- contact list ----------------------------------------------------
 
     /**

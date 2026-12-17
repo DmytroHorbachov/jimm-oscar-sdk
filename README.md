@@ -20,7 +20,7 @@ Python.
 |---|---|
 | Sign-on | MD5 login and TLS. If the connection drops, the client reconnects with backoff and keeps the status, texts and contact list. Use TLS: without it a recorded login can be cracked offline |
 | Contact list | Groups and contacts: add, remove, rename, move. Aliases and "awaiting authorization". Cached between runs, so an unchanged list is not downloaded again |
-| Presence | For every contact, as events: Online, Away, N/A, Occupied, DND, Free for chat or Invisible, plus idle time, online since and avatar |
+| Presence | For every contact, and for anyone else on request (`watch_presence`), as events: Online, Away, N/A, Occupied, DND, Free for chat or Invisible, plus idle time, online since and avatar |
 | Statuses | Status text, x-status (36 mood icons, as in Jimm, QIP and Miranda) with its title and description, and away message. Set your own and read contacts', from the server or straight from their QIP, Miranda or Jimm. An event tells you who read yours |
 | Clients | Detects a contact's client (QIP, Miranda, Jimm, ICQ 6, Kopete, …). Presents itself as Jimm or one of 15 presets |
 | Messages | Send and receive, including UTF-16, emoji and cp1251 from old clients. Delivery acks, "typing…", auto-replies, and messages that old clients relay through the server |
@@ -116,7 +116,7 @@ Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#ios-and-macos).
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.5.0 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.6.0 }
 ```
 
 ```dart
@@ -138,7 +138,7 @@ Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flut
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.5.0" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.6.0" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -176,7 +176,7 @@ foreach ($client->events() as $event) {
 }
 ```
 
-Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0`) and Java
+Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.6.0`) and Java
 work the same way. Guides: [PHP](docs/en/PHP.md), [Go](docs/en/GO.md),
 [Java](docs/en/JAVA.md). Examples: [`go/examples`](go/examples/echobot/main.go)
 and [`java/examples`](java/examples/EchoBot.java).

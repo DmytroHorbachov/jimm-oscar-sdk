@@ -61,6 +61,8 @@ pub mod oservice {
 
 /// Subtypes of [`family::BUDDY`].
 pub mod buddy {
+    /// Watch users until the connection ends.
+    pub const ADD_BUDDIES: u16 = 0x0004;
     /// Buddy came online or changed status.
     pub const ARRIVED: u16 = 0x000B;
     /// Buddy went offline.

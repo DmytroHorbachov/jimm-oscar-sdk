@@ -341,6 +341,16 @@ impl Session {
             }
             Incoming::BuddyDeparted(info) => {
                 if let Ok(uin) = info.screen_name.parse() {
+                    // of a watched user who was invisible, leaving is the
+                    // only sign the server gives
+                    if self.roster.contact(uin).is_none()
+                        && self.roster.presence(uin) == Presence::Offline
+                    {
+                        self.emit(Event::PresenceChanged {
+                            uin,
+                            presence: Presence::Offline,
+                        });
+                    }
                     self.update_presence(uin, Presence::Offline);
                 }
             }

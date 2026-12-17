@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.5.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.6.0
 ```
 
 Библиотека ищется в таком порядке:
@@ -115,6 +115,7 @@ for ev, err := range client.Events(ctx) {
 | `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
 | `SetTyping(to, TypingState)` | «печатает…» |
+| `WatchPresence(uins...)` | статусы людей не из контакт-листа, пока живо соединение: после переподключения вызвать снова на `EventConnected` |
 | `Roster() (*Roster, error)` | контакт-лист со статусами |
 | `AddContact(uin, groupID, alias, authMessage) (string, error)` | возвращает `added` или `authorization_requested` |
 | `RemoveContact`, `RenameContact`, `MoveContact` | контакты |

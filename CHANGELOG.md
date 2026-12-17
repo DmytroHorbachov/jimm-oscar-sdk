@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-17
 
+- `watch_presence(uins)`: the presence of people who are not contacts, as
+  `PresenceChanged`, without changing the contact list. It lasts until the
+  connection ends. In all wrappers: `watchPresence`, Go `WatchPresence`.
 - macOS 27 refused to load a dylib built by some Rust releases (Homebrew's
   1.95): their `strip` left the string table misaligned ("mis-aligned LINKEDIT
   string pool"). On Apple targets `.cargo/config.toml` now has Apple's linker

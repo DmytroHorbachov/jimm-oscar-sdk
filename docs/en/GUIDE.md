@@ -68,7 +68,7 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.5.0" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.6.0" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
@@ -353,6 +353,20 @@ let config = Config::new("jimm.online", 5190).with_roster_cache(&cache);
 At sign-on the SDK asks the server whether the list changed since the cache.
 If not, it uses the cache; if so, it downloads the list. A damaged cache is
 ignored. On reconnect the SDK checks its current list the same way by itself.
+
+### People who are not contacts
+
+To see whether someone outside the contact list is online, for example the
+person in an open chat:
+
+```rust
+client.watch_presence(&[uin]).await?;
+```
+
+`PresenceChanged` comes at once if they are online, then on every change. The
+contact list stays as it is. The server forgets the request when the
+connection ends, so repeat it on `Event::Connected` after a reconnect. Users
+who require authorization (new accounts do) and have not granted it stay hidden.
 
 ## 7. Authorization
 

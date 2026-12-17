@@ -85,6 +85,11 @@ void main() {
     expect((await read).data['what'], 'x_status');
     await bob.setAwayMessage('');
     expect(await alice.fetchAwayMessage(100002), isNull);
+    // new accounts require authorization, which hides them; the search waits until the server got that
+    await bob.preAuthorize(100001);
+    await bob.searchByUin(100001);
+    await alice.watchPresence([100002]);
+    await waitFor(alice, (e) => e.type == EventType.presenceChanged && e.uin == 100002);
     await bob.setStatusText('снова из Dart');
     await bob.setXStatus(null);
     await expectLater(bob.setXStatus(36), kind(ErrorKind.invalidArgument));

@@ -125,6 +125,19 @@ func TestLive(t *testing.T) {
 	if ev := waitFor(bob, func(e Event) bool { return e.Type == EventStatusRequested && e.What == "x_status" }); ev == nil || ev.UIN != 100001 {
 		t.Fatalf("status requested: %+v", ev)
 	}
+	// new accounts require authorization, which hides their presence
+	if err := bob.PreAuthorize(100001); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.SearchByUIN(100001); err != nil { // the answer means the server got both
+		t.Fatal(err)
+	}
+	if err := alice.WatchPresence(100002); err != nil {
+		t.Fatal(err)
+	}
+	if ev := waitFor(alice, func(e Event) bool { return e.Type == EventPresenceChanged && e.UIN == 100002 }); ev == nil || !ev.Presence.Online {
+		t.Fatalf("watched presence: %+v", ev)
+	}
 	if err := bob.SetStatusText("снова из Go"); err != nil {
 		t.Fatal(err)
 	}

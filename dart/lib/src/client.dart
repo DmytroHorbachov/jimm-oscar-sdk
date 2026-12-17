@@ -180,6 +180,11 @@ class JimmClient {
   /// Sends a "typing…" notification.
   Future<void> setTyping(int to, TypingState state) => call('set_typing', {'to': to, 'state': state.wire});
 
+  /// Reports the presence of users who are not contacts, as
+  /// [EventType.presenceChanged], until the connection ends: call it again
+  /// after a reconnect. The contact list does not change.
+  Future<void> watchPresence(List<int> uins) => call('watch_presence', {'uins': uins});
+
   // ---- contact list ------------------------------------------------------
 
   /// The contact list: groups, contacts, visible, invisible, ignored,

@@ -222,6 +222,18 @@ func (c *Client) SetTyping(to uint32, state TypingState) error {
 	return c.Call("set_typing", m{"to": to, "state": state}, nil)
 }
 
+// WatchPresence reports the presence of users who are not contacts, as
+// EventPresenceChanged: at once for those online, then on every change. The
+// contact list does not change. It lasts until the connection ends: call it
+// again on EventConnected after a reconnect. The server ignores users who
+// require authorization and have not granted it.
+func (c *Client) WatchPresence(uins ...uint32) error {
+	if uins == nil {
+		uins = []uint32{}
+	}
+	return c.Call("watch_presence", m{"uins": uins}, nil)
+}
+
 // Roster returns the contact list with presence.
 func (c *Client) Roster() (*Roster, error) {
 	var r Roster
