@@ -23,6 +23,8 @@ final class NativeLib {
 
         Pointer jimm_poll(long handle, int timeoutMs, int maxEvents);
 
+        Pointer jimm_wait(int timeoutMs);
+
         Pointer jimm_close(long handle);
 
         void jimm_free(Pointer reply);

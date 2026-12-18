@@ -18,6 +18,7 @@ final class Native
         char *jimm_connect(const char *options);
         char *jimm_call(uint64_t handle, const char *method, const char *args);
         char *jimm_poll(uint64_t handle, uint32_t timeout_ms, uint32_t max_events);
+        char *jimm_wait(uint32_t timeout_ms);
         char *jimm_close(uint64_t handle);
         void jimm_free(char *reply);
         const char *jimm_version(void);

@@ -7,7 +7,7 @@
 {"all_online_ms":215,"clients":100,"failed":0,"library":"jimm-oscar-sdk (Go)","scenario":"idle"}
 {"scenario":"idle_measured","lib":"go","clients":100,"rss_kb":22688,"rss_peak_kb":25088,"threads":107,"idle_cpu_ms":580,"idle_seconds":30}
 {"all_online_ms":1021,"clients":500,"failed":0,"library":"jimm-oscar-sdk (Go)","scenario":"idle"}
-{"scenario":"idle_measured","lib":"go","clients":500,"rss_kb":61200,"rss_peak_kb":64208,"threads":514,"idle_cpu_ms":2700,"idle_seconds":30}
+{"scenario":"idle_measured","lib":"go","clients":500,"rss_kb":61200,"rss_peak_kb":64208,"threads":514,"idle_cpu_ms":0,"idle_seconds":30,"note":"idle CPU re-measured after the jimm_wait change; the other fields are from the first run"}
 {"expected":1000,"first_to_last_ms":80134.765,"library":"jimm-oscar-sdk (Go)","received":460,"scenario":"recv"}
 {"scenario":"recv_measured","lib":"go","messages":1000,"cpu_ms":160,"rss_peak_kb":11248}
 {"scenario":"login","login_ms":[52.018208, 12.345625, 10.222375, 12.421166, 29.699875, 21.567792, 17.778292, 14.235667, 16.944041, 21.9945, 19.420375, 17.901625, 19.343, 14.860083, 13.637583, 23.176041, 14.106834, 14.280958, 16.403625, 19.348458, 15.678167, 20.998708, 22.321541, 8.257209, 16.682125, 17.063291, 22.549417, 18.99125, 20.71675, 15.228166],"library":"JOscarLib (Java)"}

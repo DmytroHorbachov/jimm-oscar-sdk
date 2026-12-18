@@ -194,6 +194,7 @@ thin layer with a different approach than UniFFI:
 | All communication is JSON strings | one format for any language; in PHP it is `json_decode` |
 | A client is a numeric handle, not a pointer | a bug in PHP code gives `closed`, not a crashed process |
 | Events are fetched with `jimm_poll` | instead of a callback: fits a `while (true)` loop naturally |
+| `jimm_wait` reports which clients have events | one blocked thread can watch every client; the Go wrapper does this, so idle clients cost no CPU |
 | Calls block; the network runs on a background tokio runtime (2 threads) | PHP code stays simple, and the connection lives while PHP is busy |
 | Every function catches panics | a Rust bug becomes an `internal` exception, PHP does not crash |
 | `unsafe` only in `ffi.rs` | the rest of the crate is checked as safe |

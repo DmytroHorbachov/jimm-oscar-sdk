@@ -83,6 +83,12 @@ pub extern "C" fn jimm_poll(handle: u64, timeout_ms: u32, max_events: u32) -> *m
     guarded(|| crate::poll(handle, timeout_ms, max_events))
 }
 
+/// Waits until some client has events. See `include/jimm_oscar.h`.
+#[unsafe(no_mangle)]
+pub extern "C" fn jimm_wait(timeout_ms: u32) -> *mut c_char {
+    guarded(|| crate::wait(timeout_ms))
+}
+
 /// Signs off and releases the handle. See `include/jimm_oscar.h`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jimm_close(handle: u64) -> *mut c_char {

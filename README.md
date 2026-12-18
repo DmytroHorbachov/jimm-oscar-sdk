@@ -186,6 +186,9 @@ and [`java/examples`](java/examples/EchoBot.java).
 - **One client per account, for the life of the app or process.** It keeps the
   connection, answers keep-alives and reconnects by itself.
 - **Read events continuously.** They queue until you read them.
+- **Many clients in one process are fine.** In Go, idle clients cost no CPU:
+  one goroutine waits for all of them (`jimm_wait`). In another language, use
+  `jimm_wait` the same way instead of a blocking poll per client.
 - **Keep the contact list cache** (`roster_cache`) between runs. Sign-on is
   faster and uses less mobile traffic.
 - **Mind the sign-on limit.** open-oscar-server allows 10 sign-ons per IP,

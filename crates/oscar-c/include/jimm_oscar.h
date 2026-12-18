@@ -33,6 +33,10 @@ char *jimm_call(uint64_t handle, const char *method, const char *args);
  * ok: [ {"type": "message", ...}, ... ]. Error "closed": no more events. */
 char *jimm_poll(uint64_t handle, uint32_t timeout_ms, uint32_t max_events);
 
+/* Waits up to timeout_ms until some client queued events or stopped.
+ * ok: [handle, ...], each once; [] when the time ran out. Read each with
+ * jimm_poll(handle, 0, max): one thread can watch every client. */
+char *jimm_wait(uint32_t timeout_ms);
 /* Signs off and releases the handle. Safe to call twice. */
 char *jimm_close(uint64_t handle);
 

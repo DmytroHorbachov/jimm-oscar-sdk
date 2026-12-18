@@ -11,6 +11,7 @@ package jimmoscar
 typedef char *(*jimm_connect_fn)(const char *options);
 typedef char *(*jimm_call_fn)(uint64_t handle, const char *method, const char *args);
 typedef char *(*jimm_poll_fn)(uint64_t handle, uint32_t timeout_ms, uint32_t max_events);
+typedef char *(*jimm_wait_fn)(uint32_t timeout_ms);
 typedef char *(*jimm_close_fn)(uint64_t handle);
 typedef void (*jimm_free_fn)(char *reply);
 typedef const char *(*jimm_version_fn)(void);
@@ -18,6 +19,7 @@ typedef const char *(*jimm_version_fn)(void);
 static jimm_connect_fn p_connect;
 static jimm_call_fn p_call;
 static jimm_poll_fn p_poll;
+static jimm_wait_fn p_wait;
 static jimm_close_fn p_close;
 static jimm_free_fn p_free;
 static jimm_version_fn p_version;
@@ -32,10 +34,11 @@ static const char *jo_load(const char *path) {
 	p_connect = (jimm_connect_fn)dlsym(lib, "jimm_connect");
 	p_call = (jimm_call_fn)dlsym(lib, "jimm_call");
 	p_poll = (jimm_poll_fn)dlsym(lib, "jimm_poll");
+	p_wait = (jimm_wait_fn)dlsym(lib, "jimm_wait");
 	p_close = (jimm_close_fn)dlsym(lib, "jimm_close");
 	p_free = (jimm_free_fn)dlsym(lib, "jimm_free");
 	p_version = (jimm_version_fn)dlsym(lib, "jimm_version");
-	if (!p_connect || !p_call || !p_poll || !p_close || !p_free || !p_version) {
+	if (!p_connect || !p_call || !p_poll || !p_wait || !p_close || !p_free || !p_version) {
 		return "the library does not export the jimm_* functions";
 	}
 	return NULL;
@@ -44,6 +47,7 @@ static const char *jo_load(const char *path) {
 static char *jo_connect(const char *options) { return p_connect(options); }
 static char *jo_call(uint64_t h, const char *m, const char *a) { return p_call(h, m, a); }
 static char *jo_poll(uint64_t h, uint32_t t, uint32_t n) { return p_poll(h, t, n); }
+static char *jo_wait(uint32_t t) { return p_wait(t); }
 static char *jo_close(uint64_t h) { return p_close(h); }
 static void jo_free(char *reply) { p_free(reply); }
 static const char *jo_version(void) { return p_version(); }
@@ -235,6 +239,10 @@ func nativeCall(handle uint64, method string, args any, out any) error {
 
 func nativePoll(handle uint64, timeoutMs, max uint32, out any) error {
 	return reply(C.jo_poll(C.uint64_t(handle), C.uint32_t(timeoutMs), C.uint32_t(max)), out)
+}
+
+func nativeWait(timeoutMs uint32, out any) error {
+	return reply(C.jo_wait(C.uint32_t(timeoutMs)), out)
 }
 
 func nativeClose(handle uint64) error {

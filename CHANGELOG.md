@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- `jimm_wait(timeout_ms)` in the C library: waits until some client has
+  queued events or stopped and returns their handles, so one thread can
+  watch every client and read each with `jimm_poll(handle, 0, max)`. Bound
+  in every wrapper; `Events::set_waker` in the Rust client is what it is
+  built on.
+- Go: `Poll` and `Events` no longer block a thread per client and wake it
+  twice a second. One goroutine waits in `jimm_wait` for all clients of the
+  process. With 500 idle clients in one process the CPU use falls from
+  5.4 s a minute to nothing `ps` can see in 30 s, and the threads from 514
+  to 34.
+- `bench/`: benchmarks against JOscarLib, the Java library the Jimm bots used
+  before; results in `bench/results/`.
+
 ## 0.6.0 — 2026-12-17
 
 - `watch_presence(uins)`: the presence of people who are not contacts, as

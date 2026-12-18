@@ -15,6 +15,8 @@ typedef _CallC = Pointer<Utf8> Function(Uint64, Pointer<Utf8>, Pointer<Utf8>);
 typedef _CallD = Pointer<Utf8> Function(int, Pointer<Utf8>, Pointer<Utf8>);
 typedef _PollC = Pointer<Utf8> Function(Uint64, Uint32, Uint32);
 typedef _PollD = Pointer<Utf8> Function(int, int, int);
+typedef _WaitC = Pointer<Utf8> Function(Uint32);
+typedef _WaitD = Pointer<Utf8> Function(int);
 typedef _CloseC = Pointer<Utf8> Function(Uint64);
 typedef _CloseD = Pointer<Utf8> Function(int);
 typedef _FreeC = Void Function(Pointer<Utf8>);
@@ -27,6 +29,7 @@ class NativeApi {
       : _connect = lib.lookupFunction<_ConnectC, _ConnectC>('jimm_connect'),
         _call = lib.lookupFunction<_CallC, _CallD>('jimm_call'),
         _poll = lib.lookupFunction<_PollC, _PollD>('jimm_poll'),
+        _wait = lib.lookupFunction<_WaitC, _WaitD>('jimm_wait'),
         _close = lib.lookupFunction<_CloseC, _CloseD>('jimm_close'),
         _free = lib.lookupFunction<_FreeC, _FreeD>('jimm_free'),
         _version = lib.lookupFunction<_VersionC, _VersionC>('jimm_version');
@@ -34,6 +37,7 @@ class NativeApi {
   final _ConnectC _connect;
   final _CallD _call;
   final _PollD _poll;
+  final _WaitD _wait;
   final _CloseD _close;
   final _FreeD _free;
   final _VersionC _version;
@@ -95,6 +99,9 @@ class NativeApi {
       _withString(method, (m) => _withString(jsonEncode(args), (a) => _reply(_call(handle, m, a))));
 
   Object? poll(int handle, int timeoutMs, int max) => _reply(_poll(handle, timeoutMs, max));
+
+  /// Handles that have events or stopped, waiting up to [timeoutMs].
+  Object? wait(int timeoutMs) => _reply(_wait(timeoutMs));
 
   Object? close(int handle) => _reply(_close(handle));
 

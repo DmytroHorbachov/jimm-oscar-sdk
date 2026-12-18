@@ -27,6 +27,7 @@ type Client struct {
 	handle uint64
 	uin    uint32
 	closed atomic.Bool
+	events *queue
 }
 
 // Connect signs on and blocks until the contact list is loaded. opts may be
@@ -51,7 +52,8 @@ func Connect(host string, port uint16, uin uint32, password string, opts *Option
 	if err := nativeConnect(args, &out); err != nil {
 		return nil, err
 	}
-	c := &Client{handle: out.Handle, uin: out.UIN}
+	c := &Client{handle: out.Handle, uin: out.UIN, events: newQueue(out.Handle)}
+	dispatcher.add(c.events)
 	// A client dropped without Close would stay connected and reconnect
 	// forever; sign it off when the garbage collector finds it.
 	runtime.SetFinalizer(c, (*Client).finalize)
@@ -61,6 +63,7 @@ func Connect(host string, port uint16, uin uint32, password string, opts *Option
 func (c *Client) finalize() {
 	if !c.closed.Swap(true) {
 		handle := c.handle
+		dispatcher.remove(handle)
 		// do not hold up the finalizer goroutine with the sign-off
 		go func() { _ = nativeClose(handle) }()
 	}
@@ -72,22 +75,20 @@ func (c *Client) UIN() uint32 { return c.uin }
 // Poll returns the events that arrived, waiting up to timeout for the
 // first. An empty slice means nothing happened; timeout 0 never waits.
 // It returns ErrClosed once the client has stopped for good.
+//
+// Waiting costs nothing: one goroutine of the package watches every client
+// in a single native call, so a process with many idle clients sleeps.
 func (c *Client) Poll(timeout time.Duration, maxEvents int) ([]Event, error) {
 	if c.closed.Load() {
-		return nil, &Error{Kind: KindClosed, Message: "client is closed"}
+		return nil, closedErr()
 	}
 	if maxEvents <= 0 {
 		maxEvents = 100
 	}
-	ms := timeout.Milliseconds()
-	if ms < 0 {
-		ms = 0
-	} else if ms > 1<<31 {
-		ms = 1 << 31
-	}
-	var events []Event
-	err := nativePoll(c.handle, uint32(ms), uint32(maxEvents), &events)
-	runtime.KeepAlive(c) // no finalizer while the native call runs
+	ctx, cancel := context.WithTimeout(context.Background(), max(timeout, 0))
+	defer cancel()
+	events, err := c.events.next(ctx, maxEvents)
+	runtime.KeepAlive(c)
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +102,8 @@ func (c *Client) Poll(timeout time.Duration, maxEvents int) ([]Event, error) {
 //	for ev, err := range c.Events(ctx) { ... }
 func (c *Client) Events(ctx context.Context) func(yield func(Event, error) bool) {
 	return func(yield func(Event, error) bool) {
-		for ctx.Err() == nil {
-			events, err := c.Poll(500*time.Millisecond, 100)
+		for ctx.Err() == nil && !c.closed.Load() {
+			events, err := c.events.next(ctx, 100)
 			if err != nil {
 				if !isClosed(err) {
 					yield(Event{}, err)
@@ -118,6 +119,8 @@ func (c *Client) Events(ctx context.Context) func(yield func(Event, error) bool)
 	}
 }
 
+func closedErr() error { return &Error{Kind: KindClosed, Message: "client is closed"} }
+
 func isClosed(err error) bool {
 	e, ok := err.(*Error)
 	return ok && e.Kind == KindClosed
@@ -131,7 +134,10 @@ func (c *Client) Close() error {
 		return nil
 	}
 	runtime.SetFinalizer(c, nil)
-	return nativeClose(c.handle)
+	dispatcher.remove(c.handle)
+	err := nativeClose(c.handle)
+	c.events.finish(closedErr()) // wakes a goroutine blocked in Poll or Events
+	return err
 }
 
 // Call runs a native method by name, for methods this type does not wrap.
@@ -139,7 +145,7 @@ func (c *Client) Close() error {
 // into out unless out is nil. Method names: docs/en/PHP.md.
 func (c *Client) Call(method string, args any, out any) error {
 	if c.closed.Load() {
-		return &Error{Kind: KindClosed, Message: "client is closed"}
+		return closedErr()
 	}
 	err := nativeCall(c.handle, method, args, out)
 	runtime.KeepAlive(c)

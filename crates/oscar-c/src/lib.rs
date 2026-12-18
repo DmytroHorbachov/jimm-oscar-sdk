@@ -51,6 +51,12 @@ pub fn call(handle: u64, method: &str, args: &str) -> String {
     envelope(api::call(handle, method, args))
 }
 
+/// Waits up to `timeout_ms` until some client has events or stopped; the
+/// reply's `ok` is the list of their handles.
+pub fn wait(timeout_ms: u32) -> String {
+    envelope(api::wait(Duration::from_millis(timeout_ms.into())))
+}
+
 /// Returns up to `max_events` events, waiting up to `timeout_ms` for the
 /// first. `0` returns at once.
 pub fn poll(handle: u64, timeout_ms: u32, max_events: u32) -> String {

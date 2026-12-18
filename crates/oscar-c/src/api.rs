@@ -4,9 +4,9 @@
 //! every other call looks the client up by it. A stale or made-up handle
 //! gives a `closed` error instead of a crash.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use oscar_client as sdk;
@@ -50,6 +50,19 @@ fn same_process() -> Result<()> {
 
 static CLIENTS: LazyLock<Mutex<HashMap<u64, Arc<Session>>>> = LazyLock::new(Mutex::default);
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+
+/// Handles that queued an event or stopped since the last `wait`. Lets a
+/// host watch every client with one blocked thread instead of one each.
+static READY: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+static READY_CHANGED: Condvar = Condvar::new();
+
+fn mark_ready(handle: u64) {
+    READY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(handle);
+    READY_CHANGED.notify_all();
+}
 
 /// A connected client and its event queue.
 struct Session {
@@ -172,6 +185,9 @@ pub fn connect(options: &str) -> Result<Value> {
     let (client, events) = RUNTIME.block_on(sdk::Client::connect(config, credentials))?;
     let own_uin = client.uin().get();
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
+    events.set_waker(move || mark_ready(handle));
+    // events queued during sign-on came before the waker
+    mark_ready(handle);
     let session = Arc::new(Session {
         client,
         events: Mutex::new(events),
@@ -223,6 +239,19 @@ pub fn poll(handle: u64, timeout: Duration, max: usize) -> Result<Value> {
         return Err(ApiError::closed());
     }
     to_value(out)
+}
+
+/// Waits up to `timeout` until some client queued an event or stopped, and
+/// returns those handles (each once). Read them with `poll` and a zero
+/// timeout. An empty list means the time ran out.
+pub fn wait(timeout: Duration) -> Result<Value> {
+    same_process()?;
+    let ready = READY.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut ready, _) = READY_CHANGED
+        .wait_timeout_while(ready, timeout, |r| r.is_empty())
+        .unwrap_or_else(PoisonError::into_inner);
+    let handles: Vec<u64> = std::mem::take(&mut *ready).into_iter().collect();
+    to_value(handles)
 }
 
 /// Signs off and forgets the handle. Closing twice is not an error.
@@ -657,6 +686,21 @@ async fn search(c: &sdk::Client, query: sdk::SearchQuery) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_times_out_empty_and_reports_marked_handles() {
+        let started = std::time::Instant::now();
+        // other tests may mark handles; only check this one comes back
+        mark_ready(u64::MAX);
+        let got = wait(Duration::from_millis(50)).unwrap();
+        assert!(
+            got.as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h.as_u64() == Some(u64::MAX))
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn unknown_handle_is_closed() {

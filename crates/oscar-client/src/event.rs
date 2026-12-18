@@ -151,11 +151,14 @@ pub(crate) fn queue(limit: usize) -> (EventSender, Events) {
         limit,
         notify: Notify::new(),
         ready: Condvar::new(),
+        waker: Mutex::new(None),
     });
     (EventSender(Arc::clone(&shared)), Events(shared))
 }
 
-#[derive(Debug)]
+/// Called after an event is queued and when the queue finishes.
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
 struct Shared {
     state: Mutex<State>,
     limit: usize,
@@ -163,6 +166,17 @@ struct Shared {
     notify: Notify,
     /// Wakes [`Events::blocking_recv`].
     ready: Condvar,
+    /// Set by [`Events::set_waker`].
+    waker: Mutex<Option<Waker>>,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("state", &self.state)
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -183,6 +197,14 @@ impl Shared {
     fn wake(&self) {
         self.notify.notify_one();
         self.ready.notify_all();
+        let waker = self
+            .waker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(waker) = waker {
+            waker();
+        }
     }
 }
 
@@ -292,6 +314,14 @@ impl Events {
     pub fn try_recv(&mut self) -> Option<Event> {
         self.0.lock().take()
     }
+
+    /// Calls `waker` after every queued event and when the queue finishes,
+    /// on the thread that queued it. Lets one thread watch many clients and
+    /// read each with [`Events::try_recv`] only when it has something. The
+    /// waker must be quick and must not read events itself.
+    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        *self.0.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(waker));
+    }
 }
 
 impl Drop for Events {
@@ -305,6 +335,22 @@ impl Drop for Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waker_runs_on_every_event_and_at_the_end() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (tx, rx) = queue(4);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        rx.set_waker(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(tx.send(Event::Warned { level: 1 }));
+        assert!(tx.send(Event::Warned { level: 2 }));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        drop(tx);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
 
     #[test]
     fn drops_the_oldest_and_says_so() {

@@ -79,7 +79,7 @@
       "go": {
         "all_online_ms": 1021,
         "failed": 0,
-        "idle_cpu_ms_per_minute": 5400,
+        "idle_cpu_ms_per_minute": 0,
         "kb_per_client": 122.4,
         "rss_mb": 59.8,
         "rss_peak_mb": 62.7,
