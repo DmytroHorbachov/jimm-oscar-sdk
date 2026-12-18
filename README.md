@@ -208,6 +208,7 @@ and [`java/examples`](java/examples/EchoBot.java).
 | [PROTOCOL.md](docs/en/PROTOCOL.md) | protocol notes and server quirks |
 | [TESTING.md](docs/en/TESTING.md) | tests, CI and releases |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
+| [bench/](bench/README.md) | benchmarks against JOscarLib (Java): how to run, [latest results](bench/results/RESULTS.md) |
 
 The same documents in Russian: [docs/ru/](docs/ru/). Rules for AI agents
 working on the code: [AGENTS.md](AGENTS.md).
@@ -225,6 +226,7 @@ dart/             Dart package (dart:ffi)
 php/              PHP package: classes, prebuilt libraries, examples, tests
 go/               Go package (cgo)
 java/             Java package (JNA)
+bench/            benchmarks against JOscarLib, with results
 docs/             documentation: en/ and ru/
 scripts/          checks, test server, builds for every platform
 .github/          CI and release workflows

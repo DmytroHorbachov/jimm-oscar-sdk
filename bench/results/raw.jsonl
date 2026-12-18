@@ -1,0 +1,22 @@
+{"date":"2026-12-18T12:52:29Z","os":"Darwin","arch":"arm64","cpu":"Apple M1 Pro","java":"openjdk version 17.0.19 2026-04-21","go":"go1.26.3","java_opts":"-Xms16m -Xmx128m","sdk_commit":"3988041","joscarlib":"jimm-walls@79cacb5","server":"open-oscar-server@4eff207"}
+{"scenario":"size","go_binary_bytes":2157746,"core_library_bytes":1564696,"joscarlib_jar_bytes":74004,"java_runtime_kb":312160}
+{"library":"jimm-oscar-sdk (Go)","login_ms":[98.999,8.247,7.742,7.254,7.586,6.685,6.558,6.734,6.203,6.849,6.281,6.734,6.095,6.273,5.098,4.899,4.404,4.374,4.238,4.267,4.111,4.446,4.181,4.912,4.433,4.559,4.181,4.181,4.283,4.172],"scenario":"login"}
+{"scenario":"cold_start","lib":"go","ms":[23,22,23,23,23]}
+{"all_online_ms":5,"clients":1,"failed":0,"library":"jimm-oscar-sdk (Go)","scenario":"idle"}
+{"scenario":"idle_measured","lib":"go","clients":1,"rss_kb":10192,"rss_peak_kb":10320,"threads":8,"idle_cpu_ms":40,"idle_seconds":30}
+{"all_online_ms":215,"clients":100,"failed":0,"library":"jimm-oscar-sdk (Go)","scenario":"idle"}
+{"scenario":"idle_measured","lib":"go","clients":100,"rss_kb":22688,"rss_peak_kb":25088,"threads":107,"idle_cpu_ms":580,"idle_seconds":30}
+{"all_online_ms":1021,"clients":500,"failed":0,"library":"jimm-oscar-sdk (Go)","scenario":"idle"}
+{"scenario":"idle_measured","lib":"go","clients":500,"rss_kb":61200,"rss_peak_kb":64208,"threads":514,"idle_cpu_ms":2700,"idle_seconds":30}
+{"expected":1000,"first_to_last_ms":80134.765,"library":"jimm-oscar-sdk (Go)","received":460,"scenario":"recv"}
+{"scenario":"recv_measured","lib":"go","messages":1000,"cpu_ms":160,"rss_peak_kb":11248}
+{"scenario":"login","login_ms":[52.018208, 12.345625, 10.222375, 12.421166, 29.699875, 21.567792, 17.778292, 14.235667, 16.944041, 21.9945, 19.420375, 17.901625, 19.343, 14.860083, 13.637583, 23.176041, 14.106834, 14.280958, 16.403625, 19.348458, 15.678167, 20.998708, 22.321541, 8.257209, 16.682125, 17.063291, 22.549417, 18.99125, 20.71675, 15.228166],"library":"JOscarLib (Java)"}
+{"scenario":"cold_start","lib":"java","ms":[162,148,147,160,158]}
+{"scenario":"idle","clients":1,"failed":0,"all_online_ms":39,"library":"JOscarLib (Java)"}
+{"scenario":"idle_measured","lib":"java","clients":1,"rss_kb":44432,"rss_peak_kb":44432,"threads":25,"idle_cpu_ms":30,"idle_seconds":30}
+{"scenario":"idle","clients":100,"failed":0,"all_online_ms":204,"library":"JOscarLib (Java)"}
+{"scenario":"idle_measured","lib":"java","clients":100,"rss_kb":90608,"rss_peak_kb":90608,"threads":329,"idle_cpu_ms":30,"idle_seconds":30}
+{"scenario":"idle","clients":500,"failed":0,"all_online_ms":853,"library":"JOscarLib (Java)"}
+{"scenario":"idle_measured","lib":"java","clients":500,"rss_kb":219360,"rss_peak_kb":219360,"threads":1530,"idle_cpu_ms":30,"idle_seconds":30}
+{"scenario":"recv","expected":1000,"received":460,"first_to_last_ms":80149.755917,"library":"JOscarLib (Java)"}
+{"scenario":"recv_measured","lib":"java","messages":1000,"cpu_ms":220,"rss_peak_kb":50864}

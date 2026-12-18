@@ -1,0 +1,126 @@
+{
+  "meta": {
+    "arch": "arm64",
+    "cpu": "Apple M1 Pro",
+    "date": "2026-12-18T12:52:29Z",
+    "go": "go1.26.3",
+    "java": "openjdk version 17.0.19 2026-04-21",
+    "java_opts": "-Xms16m -Xmx128m",
+    "joscarlib": "jimm-walls@79cacb5",
+    "os": "Darwin",
+    "sdk_commit": "3988041",
+    "server": "open-oscar-server@4eff207"
+  },
+  "login": {
+    "go": {
+      "median_ms": 4.9,
+      "p95_ms": 7.7,
+      "runs": 29
+    },
+    "java": {
+      "median_ms": 17.1,
+      "p95_ms": 23.2,
+      "runs": 29
+    }
+  },
+  "cold_start": {
+    "go": {
+      "median_ms": 23
+    },
+    "java": {
+      "median_ms": 158
+    }
+  },
+  "idle": [
+    {
+      "clients": 1,
+      "go": {
+        "all_online_ms": 5,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 80,
+        "kb_per_client": 10192,
+        "rss_mb": 10,
+        "rss_peak_mb": 10.1,
+        "threads": 8
+      },
+      "java": {
+        "all_online_ms": 39,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 60,
+        "kb_per_client": 44432,
+        "rss_mb": 43.4,
+        "rss_peak_mb": 43.4,
+        "threads": 25
+      }
+    },
+    {
+      "clients": 100,
+      "go": {
+        "all_online_ms": 215,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 1160,
+        "kb_per_client": 226.9,
+        "rss_mb": 22.2,
+        "rss_peak_mb": 24.5,
+        "threads": 107
+      },
+      "java": {
+        "all_online_ms": 204,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 60,
+        "kb_per_client": 906.1,
+        "rss_mb": 88.5,
+        "rss_peak_mb": 88.5,
+        "threads": 329
+      }
+    },
+    {
+      "clients": 500,
+      "go": {
+        "all_online_ms": 1021,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 5400,
+        "kb_per_client": 122.4,
+        "rss_mb": 59.8,
+        "rss_peak_mb": 62.7,
+        "threads": 514
+      },
+      "java": {
+        "all_online_ms": 853,
+        "failed": 0,
+        "idle_cpu_ms_per_minute": 60,
+        "kb_per_client": 438.7,
+        "rss_mb": 214.2,
+        "rss_peak_mb": 214.2,
+        "threads": 1530
+      }
+    }
+  ],
+  "receive": {
+    "go": {
+      "cpu_ms": 160,
+      "expected": 1000,
+      "first_to_last_ms": 80134.8,
+      "received": 460,
+      "rss_peak_mb": 11
+    },
+    "java": {
+      "cpu_ms": 220,
+      "expected": 1000,
+      "first_to_last_ms": 80149.8,
+      "received": 460,
+      "rss_peak_mb": 49.7
+    }
+  },
+  "size": {
+    "detail": {
+      "core_library_bytes": 1564696,
+      "go_binary_bytes": 2157746,
+      "java_runtime_kb": 312160,
+      "joscarlib_jar_bytes": 74004,
+      "scenario": "size"
+    },
+    "go_mb": 3.5,
+    "java_mb": 304.9
+  }
+}
