@@ -1,7 +1,7 @@
 // Ships the prebuilt libjimm_oscar_c.so files from src/main/jniLibs
 // (built by scripts/build-flutter.sh android).
 group 'io.github.dmytrohorbachov.jimm_oscar_flutter'
-version '0.6.0'
+version '0.7.0'
 
 buildscript {
     repositories {

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-21
 
 - `send_custom(to, capability, payload)` and `Event::CustomReceived`: an
   application's own data between clients, for calls, read receipts or
