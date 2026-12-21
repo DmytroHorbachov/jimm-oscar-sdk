@@ -119,6 +119,7 @@ for ev, err := range client.Events(ctx) {
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | away-сообщение и описание x-статуса контакта; `nil`, если нет или нет ответа за 5 с. Событие `EventStatusRequested` (`UIN`, `What`) — кто прочитал ваши |
 | `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
+| `SendCustom(to, capability [16]byte, payload) (string, error)` | отправить свои данные приложения (звонки, подтверждения прочтения); получатель получит `EventCustom` с `Capability` (hex) и `Payload` ([GUIDE.md](GUIDE.md#свои-данные)) |
 | `SendMessageWithID(to, text) (string, error)` | то же и возвращает id сообщения (16 шестнадцатеричных цифр), который получатель видит в `Event.ID` |
 | `SetTyping(to, TypingState)` | «печатает…» |
 | `WatchPresence(uins...)` | статусы людей не из контакт-листа, пока живо соединение: после переподключения вызвать снова на `EventConnected` |

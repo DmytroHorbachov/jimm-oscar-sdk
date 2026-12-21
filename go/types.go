@@ -175,6 +175,7 @@ const (
 	EventPresenceChanged        = "presence_changed"
 	EventMessage                = "message"
 	EventMessageAcked           = "message_acked"
+	EventCustom                 = "custom"
 	EventStatusRequested        = "status_requested"
 	EventTyping                 = "typing"
 	EventAuthorizationRequested = "authorization_requested"
@@ -203,13 +204,18 @@ type Event struct {
 	SentAt  *int64 `json:"sent_at"` // Unix time; nil for a message that just arrived
 	Offline bool   `json:"offline"`
 
-	// message, message_acked: the message's OSCAR cookie as 16 hex digits,
+	// message, message_acked, custom: the message's OSCAR cookie as 16 hex digits,
 	// the value SendMessageWithID returned to its sender. Empty for messages
 	// from the ICQ offline store, which keeps no cookie.
 	ID string `json:"id"`
 
 	// message_acked
 	To uint32 `json:"to"`
+
+	// custom (Sender and ID as for message): the 16-byte capability as 32
+	// hex digits, and the data as sent
+	Capability string `json:"capability"`
+	Payload    []byte `json:"payload"`
 
 	// status_requested (UIN is who asked): "away_message" or "x_status"
 	What string `json:"what"`

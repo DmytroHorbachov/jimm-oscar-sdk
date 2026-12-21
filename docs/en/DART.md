@@ -91,7 +91,7 @@ in an earlier run.
 
 `events()` is a `Stream<OscarEvent>` that ends when the client stops;
 `poll(timeout:)` returns one batch. `OscarEvent.type` is an `EventType`
-constant. Getters: `sender`, `text`, `kind`, `offline`, `sentAt`, `id`, `uin`,
+constant. Getters: `sender`, `text`, `kind`, `offline`, `sentAt`, `id`, `capability`, `payload`, `uin`,
 `status`, `typingState`, `reason`; everything else in `data`. Fields per
 type: [PHP.md](PHP.md#events).
 
@@ -104,7 +104,7 @@ type: [PHP.md](PHP.md#events).
 `removeSelfFrom`, `addToList`, `removeFromList`, `setPrivacyMode`,
 `setAuthRequired`, `searchByUin`, `searchByEmail`, `searchByName`,
 `profile`, `updateBasicInfo`, `updateMoreInfo`, `updateWorkInfo`,
-`updateNotes`, `changePassword`, `setAvatar`, `clearAvatar`, `fetchAvatar`,
+`updateNotes`, `changePassword`, `setAvatar`, `clearAvatar`, `fetchAvatar`, `sendCustom`,
 `setStatusText`, `setXStatus`, `setXStatusText`, `setAwayMessage`,
 `fetchAwayMessage` (`String?`), `fetchXStatusText` (map or null),
 `rosterCache`, `call`, `close`. Descriptions and limits: [PHP.md](PHP.md#methods).

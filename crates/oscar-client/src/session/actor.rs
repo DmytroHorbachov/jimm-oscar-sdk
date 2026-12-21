@@ -56,6 +56,8 @@ enum Pending {
         id: u64,
         reply: Reply<()>,
     },
+    /// A [`Command::SendCustom`] waiting for its host ack.
+    CustomAck(Reply<()>),
     Icq {
         collected: Vec<ReplyKind>,
         reply: Reply<Vec<ReplyKind>>,
@@ -318,12 +320,14 @@ impl Session {
     async fn on_incoming(&mut self, incoming: Incoming, request_id: u32, more: bool) -> Result<()> {
         match incoming {
             Incoming::Error(e) => self.on_error(request_id, e.family, e.code).await?,
-            Incoming::HostAck(_) => {
-                if let Some(Pending::MessageAck { to, id, reply }) = self.take_pending(request_id) {
+            Incoming::HostAck(_) => match self.take_pending(request_id) {
+                Some(Pending::MessageAck { to, id, reply }) => {
                     let _ = reply.send(Ok(()));
                     self.emit(Event::MessageAcked { to, id });
                 }
-            }
+                Some(Pending::CustomAck(reply)) => drop(reply.send(Ok(()))),
+                Some(_) | None => {}
+            },
             Incoming::Message(message) => self.on_message(message).await?,
             Incoming::ClientError(e) => self.on_client_error(&e),
             Incoming::UserInfo(info) => self.on_user_info(request_id, info).await?,
@@ -451,7 +455,9 @@ impl Session {
         let error = || Error::Server { family, code };
         match self.take_pending(request_id) {
             Some(Pending::AwayMessage { reply, .. }) => drop(reply.send(Ok(None))),
-            Some(Pending::MessageAck { reply, .. }) => drop(reply.send(Err(error()))),
+            Some(Pending::MessageAck { reply, .. } | Pending::CustomAck(reply)) => {
+                drop(reply.send(Err(error())));
+            }
             Some(Pending::Icq { reply, .. }) => drop(reply.send(Err(error()))),
             Some(Pending::BartUpload(reply)) => drop(reply.send(Err(error()))),
             Some(Pending::BartDownload(reply)) => drop(reply.send(Err(error()))),
@@ -505,6 +511,14 @@ impl Session {
     async fn on_relay(&mut self, from: Uin, cookie: u64, data: &[u8]) -> Result<()> {
         let legacy = self.config.legacy_charset;
         let Some(incoming) = relay::decode_incoming(data, legacy) else {
+            if let Some((capability, payload)) = relay::decode_custom(data) {
+                self.emit(Event::CustomReceived {
+                    from,
+                    capability,
+                    payload,
+                    id: cookie,
+                });
+            }
             return Ok(());
         };
         let ack = |seq, kind, answer| relay::Ack {
@@ -831,6 +845,12 @@ impl Session {
                     },
                 );
                 let sent = self.writer.send_snac(&message, id).await;
+                self.settle_send(id, sent)?;
+            }
+            Command::SendCustom(request, reply) => {
+                let id = self.request_id();
+                self.track(id, Pending::CustomAck(reply));
+                let sent = self.writer.send_snac(&request, id).await;
                 self.settle_send(id, sent)?;
             }
             Command::SetStatus(status, reply) => {
@@ -1164,7 +1184,9 @@ impl Session {
 
 fn fail_pending(pending: Pending, error: impl Fn() -> Error) {
     match pending {
-        Pending::MessageAck { reply, .. } => drop(reply.send(Err(error()))),
+        Pending::MessageAck { reply, .. } | Pending::CustomAck(reply) => {
+            drop(reply.send(Err(error())));
+        }
         Pending::Icq { reply, .. } => drop(reply.send(Err(error()))),
         Pending::BartUpload(reply) => drop(reply.send(Err(error()))),
         Pending::BartDownload(reply) => drop(reply.send(Err(error()))),

@@ -15,6 +15,7 @@ use oscar_proto::messages::icbm::{SendMessage, Typing, TypingState};
 use oscar_proto::messages::icq::{self, ReplyKind};
 use oscar_proto::messages::oservice::IdleNotification;
 use oscar_proto::messages::relay::XStatusText;
+use oscar_proto::messages::relay::{self, CustomRequest};
 use tokio::sync::{mpsc, oneshot};
 
 /// Longest message [`Client::send_message`] sends, in bytes as encoded on
@@ -22,6 +23,11 @@ use tokio::sync::{mpsc, oneshot};
 /// (two bytes, four for emoji). The SDK announces the same limit for
 /// messages it receives.
 pub const MAX_MESSAGE_BYTES: usize = 8000;
+
+/// Largest payload [`Client::send_custom`] sends. A message has to fit in
+/// one FLAP frame, and other clients and servers expect no more than a text
+/// message carries; split larger data yourself.
+pub const MAX_CUSTOM_BYTES: usize = 8000;
 
 /// Longest status text, in bytes of UTF-8. The server keeps no more.
 pub const MAX_STATUS_TEXT_BYTES: usize = oscar_proto::consts::bart::MAX_STATUS_TEXT;
@@ -298,6 +304,50 @@ impl Client {
             store_offline: true,
         };
         self.call(|r| Command::SendMessage(message, r)).await?;
+        Ok(cookie)
+    }
+
+    /// Sends the application's own data to `to`: a call signal, a read
+    /// receipt, anything the application defines. It goes in a channel 2
+    /// (rendezvous) message under `capability`, a 16-byte tag of the
+    /// application's choosing such as `*b"JimmVoiceCalls01"`, with `payload`
+    /// in TLV `0x2711`: the form jimmapp uses, byte for byte. The recipient
+    /// gets [`Event::CustomReceived`](crate::Event::CustomReceived). The SDK
+    /// gives the data no meaning and does not split it.
+    ///
+    /// Returns the message's id (its cookie) once the server has accepted
+    /// it. The server does not store such messages: if `to` is offline it
+    /// fails with [`Error::Server`]. Announce `capability` in
+    /// [`ClientProfile::capabilities`](crate::ClientProfile) so others can
+    /// see that this client understands it.
+    ///
+    /// Fails with [`Error::InvalidArgument`] for a payload over
+    /// [`MAX_CUSTOM_BYTES`] or a capability the SDK itself uses (ICQ server
+    /// relay, Xtraz).
+    pub async fn send_custom(
+        &self,
+        to: Uin,
+        capability: [u8; 16],
+        payload: Vec<u8>,
+    ) -> Result<u64> {
+        if payload.len() > MAX_CUSTOM_BYTES {
+            return Err(Error::InvalidArgument(
+                "custom payload too long: over 8000 bytes",
+            ));
+        }
+        if relay::is_reserved(&capability) {
+            return Err(Error::InvalidArgument(
+                "capability is used by the SDK itself",
+            ));
+        }
+        let cookie = rand::random();
+        let request = CustomRequest {
+            cookie,
+            to: to.to_string(),
+            capability,
+            payload,
+        };
+        self.call(|r| Command::SendCustom(request, r)).await?;
         Ok(cookie)
     }
 

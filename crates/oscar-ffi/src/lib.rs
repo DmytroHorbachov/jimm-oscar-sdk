@@ -878,6 +878,17 @@ pub enum SdkEvent {
         /// What.
         what: StatusRequest,
     },
+    /// Another client sent its own data (see `send_custom`).
+    CustomReceived {
+        /// Sender.
+        from: u32,
+        /// The 16-byte capability the sender put on the data.
+        capability: Vec<u8>,
+        /// The data, as sent.
+        payload: Vec<u8>,
+        /// The message cookie, what `send_custom` returned to the sender.
+        id: u64,
+    },
     /// Typing notification.
     Typing {
         /// Who.
@@ -960,6 +971,17 @@ impl SdkEvent {
                     // `AwayMessage` and kinds added later
                     _ => StatusRequest::AwayMessage,
                 },
+            },
+            E::CustomReceived {
+                from,
+                capability,
+                payload,
+                id,
+            } => Self::CustomReceived {
+                from: from.get(),
+                capability: capability.to_vec(),
+                payload,
+                id,
             },
             E::Typing { uin, state } => Self::Typing {
                 uin: uin.get(),
@@ -1350,6 +1372,21 @@ impl JimmClient {
     /// Uploads and sets the avatar (JPEG/GIF/PNG, up to 64 KiB).
     pub async fn set_avatar(&self, image: Vec<u8>) -> Result<AvatarRef> {
         Ok(self.inner.set_avatar(image).await?.into())
+    }
+
+    /// Sends the application's own data under a 16-byte `capability` (for
+    /// example the bytes of `"JimmVoiceCalls01"`); the recipient gets
+    /// `CustomReceived`. Returns the message id. Fails if the recipient is
+    /// offline, the payload is over 8000 bytes or `capability` is not 16
+    /// bytes.
+    pub async fn send_custom(&self, to: u32, capability: Vec<u8>, payload: Vec<u8>) -> Result<u64> {
+        let capability: [u8; 16] = capability
+            .try_into()
+            .map_err(|_| sdk::Error::InvalidArgument("capability must be 16 bytes"))?;
+        Ok(self
+            .inner
+            .send_custom(uin(to)?, capability, payload)
+            .await?)
     }
 
     /// Removes the avatar: contacts stop seeing it.

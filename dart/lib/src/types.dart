@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// An online status.
 enum Status {
@@ -144,6 +145,9 @@ abstract final class EventType {
   static const message = 'message';
   static const messageAcked = 'message_acked';
 
+  /// Another client's own data, sent with [JimmClient.sendCustom].
+  static const custom = 'custom';
+
   /// Another client read the away message (`what`: `away_message`) or
   /// x-status text (`x_status`).
   static const statusRequested = 'status_requested';
@@ -180,10 +184,20 @@ class OscarEvent {
   /// `message`: whether it arrived while we were offline.
   bool get offline => data['offline'] == true;
 
-  /// `message`, `message_acked`: the message's OSCAR cookie as 16 hex
-  /// digits, what [OscarClient.sendMessage] returned to its sender. Null for
+  /// `message`, `message_acked`, `custom`: the message's OSCAR cookie as 16 hex
+  /// digits, what [JimmClient.sendMessage] returned to its sender. Null for
   /// messages from the ICQ offline store, which keeps no cookie.
   String? get id => data['id'] as String?;
+
+  /// `custom`: the 16-byte capability the sender put on the data, as 32 hex
+  /// digits.
+  String? get capability => data['capability'] as String?;
+
+  /// `custom`: the data, as sent.
+  Uint8List? get payload {
+    final p = data['payload'];
+    return p is String ? base64Decode(p) : null;
+  }
 
   /// `message`: when it was sent, or null if it just arrived.
   DateTime? get sentAt {

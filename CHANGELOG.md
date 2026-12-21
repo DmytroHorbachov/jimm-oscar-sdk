@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `send_custom(to, capability, payload)` and `Event::CustomReceived`: an
+  application's own data between clients, for calls, read receipts or
+  anything else. It travels as a channel 2 message under the application's
+  16-byte capability with the payload in TLV `0x2711`, byte for byte as
+  jimmapp sends its calls and read receipts. Up to 8000 bytes, not split,
+  not stored by the server. In the C library the capability is 32 hex digits
+  and the payload base64; in all wrappers: `sendCustom`, Go `SendCustom`,
+  event `custom`.
+
 - `jimm_wait(timeout_ms)` in the C library: waits until some client has
   queued events or stopped and returns their handles, so one thread can
   watch every client and read each with `jimm_poll(handle, 0, max)`. Bound

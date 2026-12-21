@@ -86,7 +86,7 @@ TLS outside a test setup.
 
 `poll(Duration timeout)` returns `List<Event>`; an empty list means nothing
 happened. `Event.type()` is one of the `Event.TYPE_*` constants. Shortcuts:
-`sender()`, `text()`, `kind()`, `offline()`, `id()`, `uin()`, `reason()`; any other
+`sender()`, `text()`, `kind()`, `offline()`, `id()`, `capability()`, `payload()`, `uin()`, `reason()`; any other
 field through `getString`, `getLong`, `getBoolean`, `getObject` or `data()`.
 The fields per type are listed in [PHP.md](PHP.md#events).
 
@@ -101,7 +101,7 @@ The same set as PHP, with Java names: `setStatus(Status)`, `setIdle`,
 `setPrivacyMode`, `setAuthRequired`, `searchByUin`, `searchByEmail`,
 `searchByName`, `profile`, `updateBasicInfo`, `updateMoreInfo`,
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
-`clearAvatar()`, `fetchAvatar`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
+`clearAvatar()`, `fetchAvatar`, `sendCustom(long, byte[], byte[])`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
 `setAwayMessage`, `fetchAwayMessage(long)` (String or null),
 `fetchXStatusText(long)` (map or null), `rosterCache()`,
 `call(method, args)`, `close()`. Descriptions and limits:

@@ -119,6 +119,16 @@ check($message !== null, 'Cyrillic and emoji message delivered');
 check($message['sender'] === 100001 && $message['kind'] === 'text' && $message['offline'] === false, 'message fields');
 check(strlen($id) === 16 && $message['id'] === $id, 'message id seen by both sides');
 
+$signal = '{"type":"offer"}';
+$customId = $alice->sendCustom(100002, 'JimmVoiceCalls01', $signal);
+$custom = waitFor($bob, fn ($e) => $e['type'] === 'custom');
+check(
+    $custom !== null && $custom['sender'] === 100001 && $custom['id'] === $customId
+        && $custom['capability'] === bin2hex('JimmVoiceCalls01')
+        && base64_decode($custom['payload'], true) === $signal,
+    'custom data delivered',
+);
+
 $bob->setTyping(100001, TypingState::Typing);
 $typing = waitFor($alice, fn ($e) => $e['type'] === 'typing' && $e['uin'] === 100002);
 check($typing !== null && $typing['state'] === 'typing', 'typing notification');

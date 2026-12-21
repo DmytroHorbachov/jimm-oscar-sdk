@@ -158,6 +158,19 @@ func TestLive(t *testing.T) {
 		t.Fatalf("message: %+v, want id %s", msg, id)
 	}
 
+	call := [16]byte{}
+	copy(call[:], "JimmVoiceCalls01")
+	signal := []byte(`{"type":"offer"}`)
+	customID, err := alice.SendCustom(100002, call, signal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := waitFor(bob, func(e Event) bool { return e.Type == EventCustom })
+	if custom == nil || custom.Sender != 100001 || custom.ID != customID ||
+		custom.Capability != "4a696d6d566f69636543616c6c733031" || string(custom.Payload) != string(signal) {
+		t.Fatalf("custom: %+v", custom)
+	}
+
 	if err := bob.SetTyping(100001, TypingTyping); err != nil {
 		t.Fatal(err)
 	}

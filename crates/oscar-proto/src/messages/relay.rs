@@ -264,6 +264,65 @@ impl Outgoing for ShortXtrazReply {
     }
 }
 
+/// `0x04/0x06`: an application's own data in a channel 2 message: a
+/// rendezvous proposal with the application's capability and the data in TLV
+/// `0x2711`, the form jimmapp uses for calls and read receipts. Asks the
+/// server for a host ack, so the sender learns whether it was delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomRequest {
+    /// Random id; the recipient sees it as the message cookie.
+    pub cookie: u64,
+    /// Recipient.
+    pub to: String,
+    /// The application's capability: tells its data apart from others'.
+    pub capability: Capability,
+    /// The data, carried as is.
+    pub payload: Vec<u8>,
+}
+
+impl Outgoing for CustomRequest {
+    const FAMILY: u16 = family::ICBM;
+    const SUBTYPE: u16 = icbm::CHANNEL_MSG_TO_HOST;
+
+    fn encode_body(&self, w: &mut Writer) {
+        encode_rendezvous(
+            w,
+            self.cookie,
+            &self.to,
+            &self.capability,
+            |tlvs| {
+                tlvs.push(Tlv::u16(TLV_ACK_TYPE, 1));
+            },
+            self.payload.clone(),
+        );
+        Tlv::flag(icbm::TLV_REQUEST_HOST_ACK).encode(w);
+    }
+}
+
+/// Whether the SDK itself speaks `capability` over channel 2, so an
+/// application may not send its own data under it.
+pub fn is_reserved(capability: &Capability) -> bool {
+    *capability == caps::SERVER_RELAY || *capability == XTRAZ_PLUGIN
+}
+
+/// Reads an application's own data from the rendezvous data (TLV 0x05) of a
+/// channel 2 message: its capability and the content of TLV `0x2711`. `None`
+/// for what the SDK handles itself (see [`decode_incoming`]), for answers and
+/// cancels, and for proposals without TLV `0x2711`.
+pub fn decode_custom(data: &[u8]) -> Option<(Capability, Vec<u8>)> {
+    let mut r = Reader::new(data);
+    if r.u16_be().ok()? != RDV_PROPOSE {
+        return None;
+    }
+    let _cookie = r.u64_be().ok()?;
+    let capability: Capability = r.array().ok()?;
+    if is_reserved(&capability) {
+        return None;
+    }
+    let tlvs = TlvList::decode_rest(&mut r).ok()?;
+    Some((capability, tlvs.get(TLV_EXTENDED)?.to_vec()))
+}
+
 /// A relayed message from another client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Incoming {
@@ -600,6 +659,73 @@ mod tests {
         r.u8_prefixed().unwrap();
         assert_eq!(r.u16_be().unwrap(), ACK_CODE);
         r.rest().to_vec()
+    }
+
+    /// What jimmapp's `buildReadReceipt` sends (`read_receipt_codec.dart`),
+    /// written out by hand: the SDK must produce the same bytes so that both
+    /// understand each other.
+    fn jimmapp_read_receipt(cookie: u32, kind: u32, to: &str, payload: &[u8]) -> Vec<u8> {
+        let mut rdv = Writer::new();
+        rdv.u16_be(0)
+            .u32_be(cookie)
+            .u32_be(kind)
+            .bytes(b"JimmReadReceipt1");
+        Tlv::new(0x000A, vec![0, 1]).encode(&mut rdv);
+        Tlv::new(0x2711, payload.to_vec()).encode(&mut rdv);
+        let mut w = Writer::new();
+        w.u32_be(cookie)
+            .u32_be(kind)
+            .u16_be(2)
+            .u8_prefixed(to.as_bytes());
+        Tlv::new(0x0005, rdv.into_vec()).encode(&mut w);
+        w.into_vec()
+    }
+
+    #[test]
+    fn custom_request_matches_jimmapp_byte_for_byte() {
+        let payload = [0x52, 0xDE, 0xAD, 0xBE, 0xEF];
+        let body = CustomRequest {
+            cookie: (0x1234_5678 << 32) | 2,
+            to: "100002".into(),
+            capability: *b"JimmReadReceipt1",
+            payload: payload.to_vec(),
+        }
+        .to_body();
+        let jimmapp = jimmapp_read_receipt(0x1234_5678, 2, "100002", &payload);
+        // the same, plus the host ack request jimmapp does not send
+        let (same, host_ack) = body.split_at(jimmapp.len());
+        assert_eq!(same, jimmapp.as_slice());
+        assert_eq!(host_ack, [0x00, 0x03, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn custom_data_round_trip() {
+        let body = CustomRequest {
+            cookie: 9,
+            to: "100002".into(),
+            capability: *b"JimmVoiceCalls01",
+            payload: b"{\"sdp\":1}".to_vec(),
+        }
+        .to_body();
+        assert_eq!(
+            decode_custom(&rendezvous(&body)),
+            Some((*b"JimmVoiceCalls01", b"{\"sdp\":1}".to_vec()))
+        );
+        // jimmapp's own packets read the same way
+        let jimmapp = jimmapp_read_receipt(1, 2, "100002", &[0x52, 0, 0, 0, 1]);
+        assert_eq!(
+            decode_custom(&rendezvous(&jimmapp)),
+            Some((*b"JimmReadReceipt1", vec![0x52, 0, 0, 0, 1]))
+        );
+    }
+
+    #[test]
+    fn custom_data_leaves_the_sdks_own_capabilities_alone() {
+        let relayed = rendezvous(&request(Payload::Text("hi".into())));
+        assert_eq!(decode_custom(&relayed), None);
+        assert!(is_reserved(&caps::SERVER_RELAY));
+        assert!(is_reserved(&XTRAZ_PLUGIN));
+        assert!(!is_reserved(b"JimmVoiceCalls01"));
     }
 
     fn request(payload: Payload) -> Vec<u8> {

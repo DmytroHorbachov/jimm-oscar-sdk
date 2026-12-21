@@ -87,7 +87,7 @@ description)`, `awayMessage`, `rosterCache(byte[])`.
 
 `poll(Duration timeout)` возвращает `List<Event>`; пустой список значит, что
 ничего не произошло. `Event.type()` — одна из констант `Event.TYPE_*`.
-Короткие геттеры: `sender()`, `text()`, `kind()`, `offline()`, `id()`, `uin()`,
+Короткие геттеры: `sender()`, `text()`, `kind()`, `offline()`, `id()`, `capability()`, `payload()`, `uin()`,
 `reason()`; любое другое поле — через `getString`, `getLong`, `getBoolean`,
 `getObject` или `data()`. Поля каждого типа — в [PHP.md](PHP.md#события).
 
@@ -102,7 +102,7 @@ description)`, `awayMessage`, `rosterCache(byte[])`.
 `setPrivacyMode`, `setAuthRequired`, `searchByUin`, `searchByEmail`,
 `searchByName`, `profile`, `updateBasicInfo`, `updateMoreInfo`,
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
-`clearAvatar()`, `fetchAvatar`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
+`clearAvatar()`, `fetchAvatar`, `sendCustom(long, byte[], byte[])`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
 `setAwayMessage`, `fetchAwayMessage(long)` (String или null),
 `fetchXStatusText(long)` (Map или null), `rosterCache()`,
 `call(method, args)`, `close()`. Описания и ограничения — в

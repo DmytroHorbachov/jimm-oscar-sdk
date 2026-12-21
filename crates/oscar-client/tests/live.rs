@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use oscar_client::{
     AddContactOutcome, BasicInfo, Client, Config, Credentials, Error, Event, Events, ListKind,
-    LoginFailureCode, MAX_AWAY_MESSAGE_BYTES, MAX_STATUS_TEXT_BYTES, MAX_X_STATUS_TITLE_BYTES,
-    MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy, Roster, SearchQuery, Status,
-    StatusRequest, TypingState, Uin, WorkInfo, XStatus,
+    LoginFailureCode, MAX_AWAY_MESSAGE_BYTES, MAX_CUSTOM_BYTES, MAX_STATUS_TEXT_BYTES,
+    MAX_X_STATUS_TITLE_BYTES, MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy,
+    Roster, SearchQuery, Status, StatusRequest, TypingState, Uin, WorkInfo, XStatus,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -169,6 +169,59 @@ async fn full_scenario() {
     })
     .await;
     assert_eq!(acked, sent_id);
+
+    // -- the application's own data -------------------------------------------
+    let signal = br#"{"type":"offer","sdp":"v=0"}"#.to_vec();
+    let custom_id = alice
+        .send_custom(bob_uin, *b"JimmVoiceCalls01", signal.clone())
+        .await
+        .expect("send custom");
+    let (capability, payload, id) = wait_for(&mut bob_events, "custom", |e| match e {
+        Event::CustomReceived {
+            from,
+            capability,
+            payload,
+            id,
+        } if from == alice_uin => Some((capability, payload, id)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(&capability, b"JimmVoiceCalls01");
+    assert_eq!(payload, signal);
+    assert_eq!(id, custom_id);
+    // the largest payload gets through the server whole
+    let big = vec![0xA5; MAX_CUSTOM_BYTES];
+    bob.send_custom(alice_uin, *b"JimmReadReceipt1", big.clone())
+        .await
+        .expect("send largest custom");
+    let received = wait_for(&mut alice_events, "big custom", |e| match e {
+        Event::CustomReceived { from, payload, .. } if from == bob_uin => Some(payload),
+        _ => None,
+    })
+    .await;
+    assert_eq!(received, big);
+    assert!(matches!(
+        alice
+            .send_custom(bob_uin, *b"x123456789abcdef", vec![0; MAX_CUSTOM_BYTES + 1])
+            .await,
+        Err(Error::InvalidArgument(_))
+    ));
+    // the SDK's own relay capability is not for applications
+    let relay_cap = [
+        0x09, 0x46, 0x13, 0x49, 0x4C, 0x7F, 0x11, 0xD1, 0x82, 0x22, 0x44, 0x45, 0x53, 0x54, 0x00,
+        0x00,
+    ];
+    assert!(matches!(
+        alice.send_custom(bob_uin, relay_cap, vec![1]).await,
+        Err(Error::InvalidArgument(_))
+    ));
+    // nobody signed on as 999999: the server refuses, nothing is stored
+    assert!(matches!(
+        alice
+            .send_custom(uin(999_999), *b"JimmVoiceCalls01", vec![1])
+            .await,
+        Err(Error::Server { .. })
+    ));
 
     bob.send_message(alice_uin, "plain ascii").await.unwrap();
     let reply = wait_for(&mut alice_events, "reply", |e| match e {

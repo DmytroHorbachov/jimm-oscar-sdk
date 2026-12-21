@@ -280,6 +280,24 @@ class JimmClient {
   Future<Map<String, Object?>> setAvatar(List<int> image) async =>
       (await call('set_avatar', {'image': base64Encode(image)})) as Map<String, Object?>;
 
+  /// Sends the application's own data to another client: a call signal, a
+  /// read receipt, anything the application defines. It goes in a channel 2
+  /// message under [capability], 16 bytes of the application's choosing such
+  /// as `ascii.encode('JimmVoiceCalls01')`, byte for byte as jimmapp sends
+  /// it. The recipient gets an [EventType.custom] event. The SDK gives the
+  /// data no meaning and does not split it: up to 8000 bytes.
+  ///
+  /// Returns the message id once the server accepted it. The server does not
+  /// store such messages: an offline recipient gives an error.
+  Future<String> sendCustom(int to, List<int> capability, List<int> payload) async {
+    if (capability.length != 16) {
+      throw ArgumentError.value(capability, 'capability', 'must be 16 bytes');
+    }
+    final hex = capability.map((b) => (b & 0xff).toRadixString(16).padLeft(2, '0')).join();
+    return (await call('send_custom', {'to': to, 'capability': hex, 'payload': base64Encode(payload)}))
+        as String;
+  }
+
   /// Removes the avatar: contacts stop seeing it.
   Future<void> clearAvatar() => call('clear_avatar');
 

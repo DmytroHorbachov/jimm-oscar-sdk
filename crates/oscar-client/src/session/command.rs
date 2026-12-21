@@ -7,6 +7,7 @@ use oscar_proto::messages::bart::{BartId, DownloadQuery};
 use oscar_proto::messages::icbm::SendMessage;
 use oscar_proto::messages::icq;
 use oscar_proto::messages::locate::SetCapabilities;
+use oscar_proto::messages::relay::CustomRequest;
 use oscar_proto::messages::relay::{XStatusText, away_request_kind};
 use tokio::sync::oneshot;
 
@@ -124,6 +125,7 @@ pub(crate) enum FeedbagOutcome {
 pub(crate) enum Command {
     Send(Outbound, Reply<()>),
     SendMessage(SendMessage, Reply<()>),
+    SendCustom(CustomRequest, Reply<()>),
     SetStatus(Status, Reply<()>),
     SetStatusText(String, Reply<()>),
     SetXStatus(Option<XStatus>, Reply<()>),
@@ -151,6 +153,7 @@ impl Command {
             Self::Disconnect(_) => false,
             Self::Send(_, r)
             | Self::SendMessage(_, r)
+            | Self::SendCustom(_, r)
             | Self::SetStatus(_, r)
             | Self::SetStatusText(_, r)
             | Self::SetXStatus(_, r)
@@ -172,6 +175,7 @@ impl Command {
         match self {
             Self::Send(_, r)
             | Self::SendMessage(_, r)
+            | Self::SendCustom(_, r)
             | Self::SetStatus(_, r)
             | Self::SetStatusText(_, r)
             | Self::SetXStatus(_, r)

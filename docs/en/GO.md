@@ -118,6 +118,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | a contact's away message and x-status text; `nil` if none or no answer in 5 s. Event `EventStatusRequested` (`UIN`, `What`) tells who read yours |
 | `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
+| `SendCustom(to, capability [16]byte, payload) (string, error)` | send your app's own data (calls, read receipts); the recipient gets `EventCustom` with `Capability` (hex) and `Payload` ([GUIDE.md](GUIDE.md#your-own-data)) |
 | `SendMessageWithID(to, text) (string, error)` | the same, and returns the message id (16 hex digits) that the recipient sees as `Event.ID` |
 | `SetTyping(to, TypingState)` | "typing…" |
 | `WatchPresence(uins...)` | presence of people who are not contacts, until the connection ends: call it again on `EventConnected` |

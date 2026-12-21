@@ -1,5 +1,6 @@
 package io.github.dmytrohorbachov.jimmoscar;
 
+import java.util.Base64;
 import java.util.Collections;
 import java.util.Map;
 
@@ -15,6 +16,8 @@ public final class Event {
     public static final String TYPE_PRESENCE_CHANGED = "presence_changed";
     public static final String TYPE_MESSAGE = "message";
     public static final String TYPE_MESSAGE_ACKED = "message_acked";
+    /** Another client's own data, sent with {@link JimmClient#sendCustom}. */
+    public static final String TYPE_CUSTOM = "custom";
     /** Another client read the away message ({@code what} = {@code away_message}) or x-status text ({@code x_status}). */
     public static final String TYPE_STATUS_REQUESTED = "status_requested";
     public static final String TYPE_TYPING = "typing";
@@ -90,12 +93,23 @@ public final class Event {
     }
 
     /**
-     * {@code message}, {@code message_acked}: the message's OSCAR cookie as 16
+     * {@code message}, {@code message_acked}, {@code custom}: the message's OSCAR cookie as 16
      * hex digits, what {@link JimmClient#sendMessage} returned to its sender.
      * Null for messages from the ICQ offline store, which keeps no cookie.
      */
     public String id() {
         return getString("id");
+    }
+
+    /** {@code custom}: the 16-byte capability on the data, as 32 hex digits. */
+    public String capability() {
+        return getString("capability");
+    }
+
+    /** {@code custom}: the data, as sent; null for other events. */
+    public byte[] payload() {
+        String p = getString("payload");
+        return p == null ? null : Base64.getDecoder().decode(p);
     }
 
     /** The {@code uin} field of presence, typing and authorization events. */

@@ -328,6 +328,15 @@ struct MessageArgs {
 }
 
 #[derive(Deserialize)]
+struct CustomArgs {
+    to: u32,
+    /// 32 hex digits.
+    capability: String,
+    /// Base64.
+    payload: String,
+}
+
+#[derive(Deserialize)]
 struct TypingArgs {
     to: u32,
     state: json::TypingState,
@@ -526,6 +535,14 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
         "send_message" => {
             let a: MessageArgs = parse(args)?;
             json!(json::message_id(c.send_message(uin(a.to)?, a.text).await?))
+        }
+        "send_custom" => {
+            let a: CustomArgs = parse(args)?;
+            let capability = json::decode_capability(&a.capability)?;
+            let payload = json::decode_bytes(&a.payload)?;
+            json!(json::message_id(
+                c.send_custom(uin(a.to)?, capability, payload).await?
+            ))
         }
         "set_typing" => {
             let a: TypingArgs = parse(args)?;

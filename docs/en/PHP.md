@@ -148,6 +148,7 @@ Each event is an array with a `type` key:
 | `presence_changed` | `uin`, `presence` | a contact changed status |
 | `message` | `sender`, `text`, `kind`, `sent_at`, `offline`, `id` | a message arrived |
 | `message_acked` | `to`, `id` | the server accepted our message |
+| `custom` | `sender`, `capability`, `payload`, `id` | another client sent its own data with `sendCustom()`; `capability` is 32 hex digits, `payload` base64 |
 | `status_requested` | `uin`, `what` | another client read our `away_message` or `x_status` text; the SDK answered it |
 | `typing` | `uin`, `state` | a contact is typing: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | someone asks us for authorization |
@@ -269,6 +270,7 @@ A UIN is always an integer.
 | `changePassword(string $new)` | change the password: 6–8 ASCII characters; otherwise `InvalidArgumentException`. Needs TLS or `allow_password_change_without_tls`, because the new password is sent in clear text. If the reply times out, the change may have happened: on the next reconnect the SDK tries the new password when the old one is refused |
 | `setAvatar(string $imageBytes): array` | upload an avatar (JPEG/GIF/PNG up to 64 KB) |
 | `clearAvatar()` | remove your avatar |
+| `sendCustom(int $to, string $capability, string $payload): string` | send your app's own data (calls, read receipts) under a 16-byte capability; up to 8000 bytes; fails if `$to` is offline. See [GUIDE.md](GUIDE.md#your-own-data) |
 | `fetchAvatar(int $uin, array $avatar): string` | download someone's avatar; take `$avatar` from `presence` |
 | `close()` | sign off |
 | `call(string $method, array $args): mixed` | call a library method by name (low level) |

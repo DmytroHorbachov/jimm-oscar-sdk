@@ -116,6 +116,7 @@ while let Some(event) = events.recv().await {
         Event::MessageReceived(msg) => show_message(&msg),
         Event::MessageAcked { to, id } => mark_delivered(to, id),
         Event::StatusRequested { uin, what } => note_reader(uin, what),
+        Event::CustomReceived { from, capability, payload, id } => on_custom(from, &payload),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
         Event::AuthorizationReplied { uin, granted, reason } => {}
@@ -138,6 +139,7 @@ while let Some(event) = events.recv().await {
 | `MessageReceived` | новое сообщение; `msg.offline == true` — пришло, пока вы были не в сети |
 | `MessageAcked` | сервер принял ваше сообщение |
 | `StatusRequested` | другой клиент прочитал ваше away-сообщение или описание x-статуса (`what`); SDK уже ответил |
+| `CustomReceived` | другой клиент прислал свои данные через `send_custom` (см. [Свои данные](#свои-данные)) |
 | `Typing` | собеседник печатает, остановился или стёр текст |
 | `AuthorizationRequested` | кто-то хочет добавить вас |
 | `AuthorizationReplied` | ответ на ваш запрос |
@@ -304,6 +306,38 @@ use oscar_client::TypingState;
 client.set_typing(bob, TypingState::Typing).await?;
 client.set_typing(bob, TypingState::Stopped).await?;
 ```
+
+### Свои данные
+
+Звонки, подтверждения прочтения и другие функции вашего приложения ходят
+между клиентами как свои данные. SDK переносит байты и не придаёт им смысла:
+что внутри, решает приложение.
+
+```rust
+const CALLS: [u8; 16] = *b"JimmVoiceCalls01"; // 16-байтная метка вашего приложения
+let id = client.send_custom(bob, CALLS, signal_json).await?;
+
+// на другой стороне
+Event::CustomReceived { from, capability, payload, id } if capability == CALLS => {
+    handle_call_signal(from, &payload);
+}
+```
+
+- В протоколе это сообщение канала 2 (rendezvous) с вашей меткой и данными в
+  TLV `0x2711`: байт в байт так, как jimmapp шлёт звонки и подтверждения
+  прочтения. Клиенты, не знающие метку, его пропускают.
+- `Ok(id)` значит, что сервер принял сообщение. Сервер такие сообщения не
+  хранит: если получатель не в сети, `send_custom` вернёт `Error::Server`.
+- Не больше `MAX_CUSTOM_BYTES` (8000) байт, и SDK их не режет. Данные
+  побольше приложение режет само, как jimmapp режет сигналы звонков.
+- Метки server relay и Xtraz принадлежат SDK, с ними отправка запрещена.
+- Чтобы другие видели, что ваш клиент понимает метку, объявите её через
+  `ClientProfile::capabilities`.
+- Подтверждение прочтения — это тогда ваши данные, где сообщение указано по
+  его `msg.id`.
+
+В C-библиотеке и обёртках метка — 32 шестнадцатеричные цифры, данные — base64
+в JSON; обёртки принимают и отдают байты.
 
 ## 6. Контакт-лист
 

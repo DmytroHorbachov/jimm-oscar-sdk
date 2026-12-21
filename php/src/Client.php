@@ -6,6 +6,7 @@ namespace Jimm\Oscar;
 
 use Jimm\Oscar\Exception\ClosedException;
 use Jimm\Oscar\Exception\InternalException;
+use Jimm\Oscar\Exception\InvalidArgumentException;
 
 /**
  * A signed-on ICQ account.
@@ -464,6 +465,29 @@ final class Client
     public function changePassword(string $newPassword): void
     {
         $this->call('change_password', ['password' => $newPassword]);
+    }
+
+    /**
+     * Sends the application's own data to another client: a call signal, a
+     * read receipt, anything the application defines. It goes in a channel 2
+     * message under `$capability`, 16 bytes of the application's choosing
+     * such as `'JimmVoiceCalls01'`, byte for byte as jimmapp sends it. The
+     * recipient gets a `custom` event. The SDK gives the data no meaning and
+     * does not split it: up to 8000 bytes.
+     *
+     * Returns the message id once the server accepted it. The server does not
+     * store such messages: an offline recipient gives an exception.
+     */
+    public function sendCustom(int $to, string $capability, string $payload): string
+    {
+        if (strlen($capability) !== 16) {
+            throw new InvalidArgumentException('invalid_argument', 'capability must be 16 bytes');
+        }
+        return $this->call('send_custom', [
+            'to' => $to,
+            'capability' => bin2hex($capability),
+            'payload' => base64_encode($payload),
+        ]);
     }
 
     /** Removes the avatar: contacts stop seeing it. */

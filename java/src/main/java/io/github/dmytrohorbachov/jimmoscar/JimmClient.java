@@ -450,6 +450,32 @@ public final class JimmClient implements AutoCloseable {
         return (Map<String, Object>) call("set_avatar", args("image", Base64.getEncoder().encodeToString(image)));
     }
 
+    /**
+     * Sends the application's own data to another client: a call signal, a
+     * read receipt, anything the application defines. It goes in a channel 2
+     * message under {@code capability}, 16 bytes of the application's choosing
+     * such as {@code "JimmVoiceCalls01".getBytes(US_ASCII)}, byte for byte as
+     * jimmapp sends it. The recipient gets a {@link Event#TYPE_CUSTOM} event.
+     * The SDK gives the data no meaning and does not split it: up to 8000
+     * bytes.
+     *
+     * @return the message id, once the server accepted it. The server does
+     *     not store such messages: an offline recipient gives an error.
+     */
+    public String sendCustom(long to, byte[] capability, byte[] payload) {
+        if (capability.length != 16) {
+            throw new IllegalArgumentException("capability must be 16 bytes");
+        }
+        StringBuilder hex = new StringBuilder(32);
+        for (byte b : capability) {
+            hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return (String) call("send_custom", args(
+                "to", to,
+                "capability", hex.toString(),
+                "payload", Base64.getEncoder().encodeToString(payload)));
+    }
+
     /** Removes the avatar: contacts stop seeing it. */
     public void clearAvatar() {
         call("clear_avatar", null);

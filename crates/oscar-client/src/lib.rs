@@ -45,8 +45,8 @@ mod session;
 mod transport;
 
 pub use client::{
-    AddContactOutcome, Client, MAX_AWAY_MESSAGE_BYTES, MAX_MESSAGE_BYTES, MAX_STATUS_TEXT_BYTES,
-    MAX_X_STATUS_DESCRIPTION_BYTES, MAX_X_STATUS_TITLE_BYTES,
+    AddContactOutcome, Client, MAX_AWAY_MESSAGE_BYTES, MAX_CUSTOM_BYTES, MAX_MESSAGE_BYTES,
+    MAX_STATUS_TEXT_BYTES, MAX_X_STATUS_DESCRIPTION_BYTES, MAX_X_STATUS_TITLE_BYTES,
 };
 pub use config::{Config, Credentials, ReconnectPolicy};
 pub use domain::{

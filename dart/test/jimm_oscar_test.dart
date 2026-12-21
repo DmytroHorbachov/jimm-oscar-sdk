@@ -4,6 +4,7 @@
 //   JIMM_OSCAR_LIB=$PWD/target/release/libjimm_oscar_c.dylib \
 //   OSCAR_TEST_HOST=127.0.0.1 OSCAR_TEST_PORT=15190 dart test   # in dart/
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:jimm_oscar/jimm_oscar.dart';
@@ -100,6 +101,12 @@ void main() {
     expect([msg.sender, msg.kind, msg.offline], [100001, 'text', false]);
     expect(id, hasLength(16));
     expect(msg.id, id);
+
+    final signal = utf8.encode('{"type":"offer"}');
+    final customId = await alice.sendCustom(100002, ascii.encode('JimmVoiceCalls01'), signal);
+    final custom = await waitFor(bob, (e) => e.type == EventType.custom);
+    expect([custom.sender, custom.id, custom.capability], [100001, customId, '4a696d6d566f69636543616c6c733031']);
+    expect(custom.payload, signal);
 
     await bob.setTyping(100001, TypingState.typing);
     final typing = await waitFor(alice, (e) => e.type == EventType.typing && e.uin == 100002);

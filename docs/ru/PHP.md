@@ -147,6 +147,7 @@ $client = Client::connect($host, $port, $uin, $password, [
 | `presence_changed` | `uin`, `presence` | контакт сменил статус |
 | `message` | `sender`, `text`, `kind`, `sent_at`, `offline`, `id` | пришло сообщение |
 | `message_acked` | `to`, `id` | сервер принял наше сообщение |
+| `custom` | `sender`, `capability`, `payload`, `id` | другой клиент прислал свои данные через `sendCustom()`; `capability` — 32 шестнадцатеричные цифры, `payload` — base64 |
 | `status_requested` | `uin`, `what` | другой клиент прочитал наше `away_message` или описание `x_status`; SDK уже ответил |
 | `typing` | `uin`, `state` | контакт печатает: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | у нас просят авторизацию |
@@ -267,6 +268,7 @@ UIN везде — целое число.
 | `changePassword(string $new)` | сменить пароль: 6–8 символов ASCII; иначе `InvalidArgumentException`. Нужен TLS или `allow_password_change_without_tls`, потому что новый пароль идёт открытым текстом. Если ответ не пришёл (таймаут), смена могла пройти: при следующем переподключении SDK попробует новый пароль, если старый не подойдёт |
 | `setAvatar(string $imageBytes): array` | загрузить аватар (JPEG/GIF/PNG до 64 КБ) |
 | `clearAvatar()` | убрать свой аватар |
+| `sendCustom(int $to, string $capability, string $payload): string` | отправить свои данные приложения (звонки, подтверждения прочтения) под 16-байтной меткой; до 8000 байт; ошибка, если `$to` не в сети. См. [GUIDE.md](GUIDE.md#свои-данные) |
 | `fetchAvatar(int $uin, array $avatar): string` | скачать чужой аватар, `$avatar` берётся из `presence` |
 | `close()` | выйти из сети |
 | `call(string $method, array $args): mixed` | вызвать метод библиотеки по имени (низкий уровень) |

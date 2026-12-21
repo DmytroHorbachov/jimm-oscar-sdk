@@ -590,6 +590,16 @@ pub enum Event {
         /// `away_message` or `x_status`.
         what: &'static str,
     },
+    /// An application's own data, `type` `custom`.
+    Custom {
+        sender: u32,
+        /// 32 hex digits.
+        capability: String,
+        /// Base64.
+        payload: String,
+        /// See [`message_id`].
+        id: String,
+    },
     Typing {
         uin: u32,
         state: TypingState,
@@ -668,6 +678,17 @@ impl Event {
                     _ => "away_message",
                 },
             },
+            E::CustomReceived {
+                from,
+                capability,
+                payload,
+                id,
+            } => Self::Custom {
+                sender: from.get(),
+                capability: hex(&capability),
+                payload: encode_bytes(&payload),
+                id: message_id(id),
+            },
             E::Typing { uin, state } => Self::Typing {
                 uin: uin.get(),
                 state: state.into(),
@@ -727,6 +748,28 @@ fn unix_secs(t: SystemTime) -> Option<u64> {
 /// Encodes bytes for JSON.
 pub fn encode_bytes(bytes: &[u8]) -> String {
     BASE64.encode(bytes)
+}
+
+/// Bytes as lowercase hex.
+pub fn hex(bytes: &[u8]) -> String {
+    use core::fmt::Write;
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// Decodes a 16-byte capability from 32 hex digits.
+pub fn decode_capability(text: &str) -> Result<[u8; 16], ApiError> {
+    let invalid = || ApiError::invalid("capability: expected 32 hex digits");
+    if text.len() != 32 || !text.is_ascii() {
+        return Err(invalid());
+    }
+    let mut out = [0u8; 16];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| invalid())?;
+    }
+    Ok(out)
 }
 
 /// Decodes bytes from JSON.

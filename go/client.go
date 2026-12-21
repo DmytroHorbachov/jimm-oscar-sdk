@@ -17,6 +17,7 @@ package jimmoscar
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -424,6 +425,24 @@ func (c *Client) SetAvatar(image []byte) (*AvatarRef, error) {
 		return nil, err
 	}
 	return &ref, nil
+}
+
+// SendCustom sends the application's own data to another client: a call
+// signal, a read receipt, anything the application defines. It goes in a
+// channel 2 message under capability, a 16-byte tag of the application's
+// choosing such as "JimmVoiceCalls01", byte for byte as jimmapp sends it. The
+// recipient gets an EventCustom with the same Capability, Payload and ID.
+// The SDK gives the data no meaning and does not split it: up to 8000 bytes.
+//
+// Returns the message id once the server accepted it. The server does not
+// store such messages: if to is offline it fails with a server error.
+func (c *Client) SendCustom(to uint32, capability [16]byte, payload []byte) (string, error) {
+	var id string
+	args := m{"to": to, "capability": hex.EncodeToString(capability[:]), "payload": payload}
+	if err := c.Call("send_custom", args, &id); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // ClearAvatar removes the avatar: contacts stop seeing it.

@@ -58,6 +58,20 @@ pub enum Event {
         /// returned for it.
         id: u64,
     },
+    /// Another client sent its own data in a channel 2 message (see
+    /// [`Client::send_custom`](crate::Client::send_custom)): a call signal, a
+    /// read receipt or anything else an application defines. The SDK does
+    /// not interpret it; tell applications apart by `capability`.
+    CustomReceived {
+        /// Sender.
+        from: Uin,
+        /// The capability the sender put on the data.
+        capability: [u8; 16],
+        /// The data, as sent.
+        payload: Vec<u8>,
+        /// The message cookie, what `send_custom` returned to the sender.
+        id: u64,
+    },
     /// Someone started or stopped typing.
     Typing {
         /// Who.

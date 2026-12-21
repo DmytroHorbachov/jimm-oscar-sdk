@@ -118,6 +118,7 @@ while let Some(event) = events.recv().await {
         Event::MessageReceived(msg) => show_message(&msg),
         Event::MessageAcked { to, id } => mark_delivered(to, id),
         Event::StatusRequested { uin, what } => note_reader(uin, what),
+        Event::CustomReceived { from, capability, payload, id } => on_custom(from, &payload),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
         Event::AuthorizationReplied { uin, granted, reason } => {}
@@ -140,6 +141,7 @@ while let Some(event) = events.recv().await {
 | `MessageReceived` | a new message; `msg.offline == true` means it arrived while you were offline |
 | `MessageAcked` | the server accepted your message |
 | `StatusRequested` | another client read your away message or x-status text (`what`); the SDK has answered it |
+| `CustomReceived` | another client sent its own data with `send_custom` (see [Your own data](#your-own-data)) |
 | `Typing` | the other side is typing, paused or cleared the text |
 | `AuthorizationRequested` | someone wants to add you |
 | `AuthorizationReplied` | the answer to your request |
@@ -305,6 +307,37 @@ use oscar_client::TypingState;
 client.set_typing(bob, TypingState::Typing).await?;
 client.set_typing(bob, TypingState::Stopped).await?;
 ```
+
+### Your own data
+
+Calls, read receipts and other features of your own app travel between
+clients as your own data. The SDK carries the bytes and gives them no meaning:
+what is inside is up to the app.
+
+```rust
+const CALLS: [u8; 16] = *b"JimmVoiceCalls01"; // your app's 16-byte tag
+let id = client.send_custom(bob, CALLS, signal_json).await?;
+
+// on the other side
+Event::CustomReceived { from, capability, payload, id } if capability == CALLS => {
+    handle_call_signal(from, &payload);
+}
+```
+
+- On the wire it is a channel 2 (rendezvous) message with your capability and
+  the payload in TLV `0x2711`: the form jimmapp uses for calls and read
+  receipts, byte for byte. Clients that do not know the capability ignore it.
+- `Ok(id)` means the server accepted it. The server does not store these: if
+  the recipient is offline, `send_custom` fails with `Error::Server`.
+- At most `MAX_CUSTOM_BYTES` (8000) bytes, and the SDK does not split. Larger
+  data the app splits itself, as jimmapp does with call signals.
+- The server relay and Xtraz capabilities belong to the SDK and are refused.
+- To let others see that your client understands a capability, announce it
+  with `ClientProfile::capabilities`.
+- A read receipt is then your own data that names a message by its `msg.id`.
+
+In the C library and the wrappers the capability is 32 hex digits and the
+payload is base64 in JSON; the wrappers take and return bytes.
 
 ## 6. Contact list
 

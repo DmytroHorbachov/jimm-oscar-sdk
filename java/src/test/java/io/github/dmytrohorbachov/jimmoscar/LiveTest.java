@@ -129,6 +129,14 @@ public final class LiveTest {
             check(msg.sender() == 100001 && "text".equals(msg.kind()) && !msg.offline(), "message fields");
             check(id != null && id.length() == 16 && id.equals(msg.id()), "message id seen by both sides");
 
+            byte[] signal = "{\"type\":\"offer\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String customId = alice.sendCustom(100002,
+                    "JimmVoiceCalls01".getBytes(java.nio.charset.StandardCharsets.US_ASCII), signal);
+            Event custom = waitFor(bob, e -> Event.TYPE_CUSTOM.equals(e.type()));
+            check(custom != null && custom.sender() == 100001 && customId.equals(custom.id())
+                    && "4a696d6d566f69636543616c6c733031".equals(custom.capability())
+                    && java.util.Arrays.equals(signal, custom.payload()), "custom data delivered");
+
             bob.setTyping(100001, TypingState.TYPING);
             Event typing = waitFor(alice, e -> Event.TYPE_TYPING.equals(e.type()) && e.uin() == 100002);
             check(typing != null && "typing".equals(typing.getString("state")), "typing notification");
