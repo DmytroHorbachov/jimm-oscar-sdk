@@ -67,7 +67,7 @@ let (client, mut events) = Client::connect(config, credentials).await?;
 |---|---|---|
 | `with_tls(true)` | выкл. | TLS (нужна фича `tls`) |
 | `with_initial_status(s)` | `Online` | статус сразу после входа |
-| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.7.0» | имя и версия клиента, которые видит сервер |
+| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.7.1» | имя и версия клиента, которые видит сервер |
 | `with_legacy_charset(c)` | `Windows1251` | кодировка старых клиентов (Jimm на J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 с | сколько ждать ответа на команду |
 | `with_keepalive_interval(d)` | 60 с | как часто слать пинг |

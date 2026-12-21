@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.0
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.1
 ```
 
 The library is looked for in this order:

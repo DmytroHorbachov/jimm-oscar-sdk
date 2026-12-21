@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.7.0
+      ref: v0.7.1
 ```
 
 Android needs the `INTERNET` permission; the plugin's manifest adds it.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.7.0
+      ref: v0.7.1
 ```
 
 and point it to `libjimm_oscar_c` (from the GitHub release or `php/lib/`):

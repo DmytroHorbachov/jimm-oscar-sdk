@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 2026-12-21
 
 - The `capabilities` connect option in the C library and every wrapper: an
   application's own 16-byte tags (at most 16), announced on top of the client

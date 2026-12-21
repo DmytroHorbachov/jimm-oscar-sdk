@@ -117,7 +117,7 @@ Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#ios-and-macos).
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.7.0 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.7.1 }
 ```
 
 ```dart
@@ -139,7 +139,7 @@ Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flut
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.7.0" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.7.1" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -177,7 +177,7 @@ foreach ($client->events() as $event) {
 }
 ```
 
-Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.0`) and Java
+Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.1`) and Java
 work the same way. Guides: [PHP](docs/en/PHP.md), [Go](docs/en/GO.md),
 [Java](docs/en/JAVA.md). Examples: [`go/examples`](go/examples/echobot/main.go)
 and [`java/examples`](java/examples/EchoBot.java).

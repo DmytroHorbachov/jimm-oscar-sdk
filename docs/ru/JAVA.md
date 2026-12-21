@@ -16,20 +16,20 @@ Jar прикреплён к каждому релизу на GitHub (`jimm-oscar
 Добавьте его вместе с JNA в class path:
 
 ```sh
-java -cp jimm-oscar-0.7.0.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.7.1.jar:jna-5.17.0.jar:. MyBot
 ```
 
 С Maven установите jar в локальный репозиторий и подключите зависимость:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.7.0.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.7.1.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.7.0</version>
+  <version>0.7.1</version>
 </dependency>
 ```
 
