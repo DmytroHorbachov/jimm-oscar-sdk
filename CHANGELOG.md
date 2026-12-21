@@ -1,5 +1,9 @@
 # Changelog
 
+Versions follow [semver](https://semver.org) for 0.x: a patch release does
+not break code that built before, a minor release may. What breaks is listed
+under **Breaking** in the release's section.
+
 ## 0.7.3 — 2026-12-21
 
 - Dart and Flutter: cancelling an `events()` subscription while no events
@@ -17,6 +21,9 @@
   `searchWhitePages`. The request is byte for byte what jimmapp sends.
   Results carry online, gender and age, as the other searches do.
 
+**Breaking**, though this is a patch release: Rust code with an exhaustive
+`match` on `SearchQuery` needs an arm for `WhitePages`.
+
 ## 0.7.1 — 2026-12-21
 
 - The `capabilities` connect option in the C library and every wrapper: an
@@ -30,6 +37,9 @@
   the contact's client announced (hex in JSON, bytes in Kotlin and Swift).
   Rust had it as `OnlineInfo::capabilities`; the other languages could not
   see it.
+
+**Breaking**, though this is a patch release: Kotlin and Swift code that
+builds a `PresenceInfo` itself (in tests, say) must pass `capabilities`.
 
 ## 0.7.0 — 2026-12-21
 
@@ -67,6 +77,16 @@
 - `clear_avatar()`: removes your avatar, as AIM and ICQ clients do, by storing
   the well-known "no icon" id. In all wrappers: `clearAvatar`, Go
   `ClearAvatar`.
+
+**Breaking**
+
+- Rust: `Client::send_message` returns the message id (`u64`) instead of `()`.
+- Rust: `Event::MessageAcked` has an `id` field: a pattern `{ to }` becomes
+  `{ to, .. }` or `{ to, id }`. `Message` has an `id` field too.
+- Rust and Dart: `Status` has five more values; an exhaustive `match` or
+  `switch` needs them.
+- Dart, Java, PHP, Kotlin and Swift: `sendMessage` returns the id instead of
+  nothing. Code that ignores the result is unaffected.
 
 ## 0.6.0 — 2026-12-17
 
@@ -110,6 +130,9 @@ For messenger apps: the texts behind a status, as QIP, Miranda and Jimm show the
 - `oscar-proto`: module `messages::relay`; `locate::SetAwayMessage`,
   `AwayMessageQuery`, `UserInfoReply` (`Incoming::UserInfo`);
   `icbm::ClientError` gains `channel` and `data`; `LegacyCharset::encode`.
+
+**Breaking**: `oscar-proto` only — code that builds an `icbm::ClientError`
+must set `channel` and `data`.
 - README rewritten for app developers, with release downloads and CI.
 
 ## 0.4.0 — 2026-12-15
@@ -135,8 +158,13 @@ For messenger apps: what the user sees in the contact list.
   `jimm_call(0, "client_profiles" | "x_statuses")` work without a connection.
   `presence` has `status_text`, `x_status`, `client`.
 - PHP, Go, Java, Dart, Kotlin, Swift and Python get the same.
-- `OnlineInfo` is now `#[non_exhaustive]`; `Incoming::FeedbagNotModified`
-  carries `last_update` and `count`; `SetStatus` has a `dc_info` field.
+
+**Breaking**
+
+- Rust: `OnlineInfo` is now `#[non_exhaustive]`: it cannot be built outside
+  the crate, and a pattern needs `..`.
+- `oscar-proto`: `Incoming::FeedbagNotModified` carries `last_update` and
+  `count`; `SetStatus` has a `dc_info` field.
 
 ## 0.3.1 — 2026-12-15
 
@@ -177,6 +205,16 @@ All crates and the native library are now 0.3.0 (`jimm_version()` reports
 - README no longer says the password never crosses the network; GUIDE and the
   language guides recommend TLS.
 - Composer archives leave out `go/`, `java/`, `dart/` and `flutter/`.
+
+**Breaking**
+
+- `change_password` fails without TLS unless
+  `allow_password_change_without_tls` is set, and accepts only 6–8 ASCII
+  characters.
+- `oscar-proto`: `icq::Request::SetPassword` holds a `Password` instead of a
+  `String`.
+- Go: `Load` with another path after the library was loaded returns
+  `ErrInvalidArgument`.
 
 ## 0.2.0 — 2026-12-15
 

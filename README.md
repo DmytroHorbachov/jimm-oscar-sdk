@@ -133,7 +133,8 @@ client.events().listen((e) {
 final mood = await client.fetchXStatusText(100002); // {title, description} or null
 ```
 
-Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flutter/example/lib/main.dart).
+Guide: [docs/en/DART.md](docs/en/DART.md). Example app: [`flutter/example`](flutter/example/lib/main.dart);
+without Flutter: [`dart/example/echo_bot.dart`](dart/example/echo_bot.dart).
 
 ### Rust
 
@@ -179,8 +180,47 @@ foreach ($client->events() as $event) {
 
 Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.3`) and Java
 work the same way. Guides: [PHP](docs/en/PHP.md), [Go](docs/en/GO.md),
-[Java](docs/en/JAVA.md). Examples: [`go/examples`](go/examples/echobot/main.go)
-and [`java/examples`](java/examples/EchoBot.java).
+[Java](docs/en/JAVA.md). Examples: [`php/examples`](php/examples/echo_bot.php),
+[`go/examples`](go/examples/echobot/main.go) and
+[`java/examples`](java/examples/EchoBot.java).
+
+## Your own features: capabilities and custom data
+
+Calls, read receipts, reactions: anything two of your clients agree on can
+travel over plain OSCAR, with no change to the server.
+
+1. **Pick a tag**: 16 bytes, starting with your app's name, such as
+   `MyAppCalls000001`. Two apps with the same tag would read each other's
+   data as their own.
+2. **Announce it at sign-on** (`capabilities` option, up to 16 tags). Others
+   see it in your presence and know whom to offer the feature.
+3. **Send your bytes** under that tag with `sendCustom` (up to 8000 bytes,
+   not stored by the server: the recipient must be online). They arrive as a
+   `custom` event with the tag and the payload.
+
+```dart
+final calls = ascii.encode('MyAppCalls000001');
+final client = await JimmClient.connect(host, 5190, uin, password,
+    ConnectOptions(capabilities: [calls]));
+
+// show the call button only to contacts whose client understands it
+final hex = calls.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+bool canCall(Map<String, Object?> presence) =>
+    (presence['capabilities'] as List? ?? const []).contains(hex);
+
+await client.sendCustom(100002, calls, utf8.encode('{"offer":"..."}'));
+
+client.events().listen((e) {
+  if (e.type == EventType.custom && e.capability == hex) {
+    final offer = utf8.decode(e.payload!); // from e.sender
+  }
+});
+```
+
+Go: `Options{Capabilities: [][16]byte{tag}}`, `SendCustom(to, tag, payload)`,
+`EventCustom`. Rust: `config.profile.capabilities`, `send_custom`,
+`Event::CustomReceived`. Details: [GUIDE.md](docs/en/GUIDE.md), section
+"Your own data".
 
 ## Running it well
 
@@ -199,6 +239,13 @@ and [`java/examples`](java/examples/EchoBot.java).
 - **Terminal disconnects.** After `signed_on_elsewhere`, `login_refused` or
   `gave_up` the client stops. Create a new one if you need to.
 - **TLS.** Use it where the server offers it (port 5193 on icq.jimm.online).
+
+## Versions
+
+Releases follow [semver](https://semver.org) for 0.x: a patch release
+(0.7.2 → 0.7.3) never breaks code that built before; a minor release
+(0.7 → 0.8) may, and its [CHANGELOG](CHANGELOG.md) section says what under
+**Breaking**. Pin a tag (`ref: v0.7.3`, `@v0.7.3`) rather than a branch.
 
 ## Documentation
 
