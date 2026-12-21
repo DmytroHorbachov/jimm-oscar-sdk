@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3 — 2026-12-21
+
+- Dart and Flutter: cancelling an `events()` subscription while no events
+  arrive no longer hangs until the next event or `close()`; it returns
+  within the poll timeout (500 ms by default) and the client keeps working.
+  The stream also still ends when the client is closed.
+
 ## 0.7.2 — 2026-12-21
 
 - White Pages search, the one jimmapp uses: several criteria at once —

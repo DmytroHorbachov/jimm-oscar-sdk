@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.7.2
+      ref: v0.7.3
 ```
 
 Android needs the `INTERNET` permission; the plugin's manifest adds it.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.7.2
+      ref: v0.7.3
 ```
 
 and point it to `libjimm_oscar_c` (from the GitHub release or `php/lib/`):
@@ -92,6 +92,8 @@ presence `capabilities` as hex and know what your client understands.
 ## Events
 
 `events()` is a `Stream<OscarEvent>` that ends when the client stops;
+cancelling the subscription returns within the poll timeout (500 ms) even
+when no events come, and the client keeps working;
 `poll(timeout:)` returns one batch. `OscarEvent.type` is an `EventType`
 constant. Getters: `sender`, `text`, `kind`, `offline`, `sentAt`, `id`, `capability`, `payload`, `uin`,
 `status`, `typingState`, `reason`; everything else in `data`. Fields per

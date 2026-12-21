@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.2
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.3
 ```
 
 Библиотека ищется в таком порядке:

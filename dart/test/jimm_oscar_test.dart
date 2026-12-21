@@ -129,7 +129,21 @@ void main() {
     await expectLater(JimmClient.connect(host, port, 100003, 'wrong-pw', const ConnectOptions(autoReconnect: false)),
         kind(ErrorKind.loginRefused));
 
+    // cancelling a subscription with no events coming returns promptly and
+    // leaves the client working
+    final quiet = bob.events(pollTimeout: const Duration(milliseconds: 200)).listen((_) {});
+    await Future<void>.delayed(const Duration(seconds: 1));
+    final sw = Stopwatch()..start();
+    await quiet.cancel().timeout(const Duration(seconds: 2));
+    expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+    final next = waitFor(bob, (e) => e.type == EventType.message && e.text == 'after cancel');
+    await alice.sendMessage(100002, 'after cancel');
+    await next;
+
+    // close ends the stream
+    final ended = bob.events().drain<void>();
     await bob.close();
+    await ended.timeout(const Duration(seconds: 3));
     await bob.close();
     expect(() => bob.sendMessage(100001, 'x'), kind(ErrorKind.closed));
   }, skip: host.isEmpty || port == 0 ? 'set OSCAR_TEST_HOST and OSCAR_TEST_PORT' : false);

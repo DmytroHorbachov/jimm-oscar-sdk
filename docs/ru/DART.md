@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.7.2
+      ref: v0.7.3
 ```
 
 На Android нужно разрешение `INTERNET`, его добавляет манифест плагина.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.7.2
+      ref: v0.7.3
 ```
 
 и укажите путь к `libjimm_oscar_c` (из релиза на GitHub или из `php/lib/`):
@@ -93,7 +93,9 @@ xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` ост�
 ## События
 
 `events()` — это `Stream<OscarEvent>`, который завершается, когда клиент
-останавливается; `poll(timeout:)` возвращает одну пачку. `OscarEvent.type` —
+останавливается;
+отмена подписки возвращается в пределах таймаута опроса (500 мс), даже если
+событий нет, и клиент продолжает работать; `poll(timeout:)` возвращает одну пачку. `OscarEvent.type` —
 константа из `EventType`. Геттеры: `sender`, `text`, `kind`, `offline`,
 `sentAt`, `id`, `capability`, `payload`, `uin`, `status`, `typingState`, `reason`; всё остальное — в `data`.
 Поля каждого типа — в [PHP.md](PHP.md#события).

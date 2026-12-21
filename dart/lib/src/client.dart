@@ -94,20 +94,57 @@ class JimmClient {
     return [for (final e in raw) OscarEvent(e as Map<String, Object?>)];
   }
 
-  /// Events until the client is closed. Cancel the subscription to stop.
-  Stream<OscarEvent> events({Duration pollTimeout = const Duration(milliseconds: 500)}) async* {
-    while (!_closed) {
-      final List<OscarEvent> batch;
+  /// Events until the client is closed. Cancel the subscription to stop:
+  /// the cancel completes within [pollTimeout], with or without events.
+  Stream<OscarEvent> events({Duration pollTimeout = const Duration(milliseconds: 500)}) {
+    var cancelled = false;
+    Completer<void>? resumed;
+    Future<void>? loop;
+    late final StreamController<OscarEvent> controller;
+
+    Future<void> run() async {
       try {
-        batch = await poll(timeout: pollTimeout);
-      } on OscarException catch (e) {
-        if (e.kind == ErrorKind.closed) return;
-        rethrow;
+        while (!_closed && !cancelled) {
+          if (controller.isPaused) {
+            await (resumed = Completer<void>()).future;
+            continue;
+          }
+          final List<OscarEvent> batch;
+          try {
+            batch = await poll(timeout: pollTimeout);
+          } on OscarException catch (e) {
+            if (e.kind == ErrorKind.closed) break;
+            rethrow;
+          }
+          for (final e in batch) {
+            if (cancelled) break;
+            controller.add(e);
+          }
+        }
+      } catch (e, st) {
+        if (!cancelled) controller.addError(e, st);
       }
-      for (final e in batch) {
-        yield e;
-      }
+      // not awaited: delivering done cancels the subscription, and that
+      // waits for this loop to return
+      if (!cancelled) unawaited(controller.close());
     }
+
+    void wake() {
+      final r = resumed;
+      resumed = null;
+      if (r != null && !r.isCompleted) r.complete();
+    }
+
+    controller = StreamController<OscarEvent>(
+      onListen: () => loop = run(),
+      onResume: wake,
+      onCancel: () {
+        cancelled = true;
+        wake();
+        return loop;
+      },
+    );
+    return controller.stream;
   }
 
   /// Signs off. Safe to call more than once.
