@@ -26,4 +26,10 @@ pub struct Message {
     pub sent_at: Option<SystemTime>,
     /// It was stored on the server while this user was offline.
     pub offline: bool,
+    /// The message's OSCAR cookie: the 8-byte number its sender chose, the
+    /// same one [`Client::send_message`](crate::Client::send_message)
+    /// returned to them. Use it to refer to this message in your own
+    /// protocol (read receipts, edits, deletes). `None` for messages from the
+    /// ICQ offline store, which keeps no cookie.
+    pub id: Option<u64>,
 }

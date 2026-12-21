@@ -114,7 +114,7 @@ while let Some(event) = events.recv().await {
         Event::RosterChanged(roster) => show_roster(&roster),
         Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
         Event::MessageReceived(msg) => show_message(&msg),
-        Event::MessageAcked { to } => mark_delivered(to),
+        Event::MessageAcked { to, id } => mark_delivered(to, id),
         Event::StatusRequested { uin, what } => note_reader(uin, what),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
@@ -160,7 +160,10 @@ client.set_idle(Duration::ZERO).await?;             // снова активен
 ```
 
 Статусы: `Online`, `Away`, `NotAvailable`, `Occupied`, `DoNotDisturb`,
-`FreeForChat`, `Invisible`. Последний выбранный статус сохраняется после
+`FreeForChat`, `Invisible` и пять статусов из ICQ 6 и QIP: `Lunch` («Обедаю»),
+`Evil` («Злой»), `Depression` («Депрессия»), `AtHome` («Дома»), `AtWork`
+(«На работе»). Клиенты старше них видят «Обедаю» как «Отошёл», а остальные
+четыре как «В сети». Последний выбранный статус сохраняется после
 переподключения.
 
 Статус контакта:
@@ -260,11 +263,17 @@ Miranda, QIP 2005, QIP Infium, QIP PDA (Symbian и Windows), ICQ 5.1, ICQ 6,
 
 ```rust
 let bob: Uin = "100002".parse()?;
-client.send_message(bob, "Привет 👋").await?;
+let id = client.send_message(bob, "Привет 👋").await?;
 ```
 
-- `Ok(())` значит, что сервер принял сообщение. Если получатель не в сети,
+- `Ok(id)` значит, что сервер принял сообщение. Если получатель не в сети,
   сервер сохранит его как офлайн-сообщение.
+- `id` — это cookie сообщения в OSCAR, случайное `u64`, которое выбирает SDK.
+  Получатель видит то же число в `msg.id`, и его же несёт `MessageAcked`. SDK
+  не придаёт ему смысла: на нём можно строить свои функции, например
+  подтверждения прочтения, правку или удаление. В C-библиотеке и обёртках это
+  строка из 16 шестнадцатеричных цифр: PHP, Dart и JavaScript теряют цифры
+  больших чисел в JSON.
 - Текст отправляется в лучшей кодировке: ASCII как есть, остальное UTF-16, так
   что кириллица и эмодзи доходят без потерь.
 - Текст длиннее `MAX_MESSAGE_BYTES` (8000 байт в кодировке отправки: ~8000
@@ -281,6 +290,7 @@ Event::MessageReceived(msg) => {
     msg.kind;      // Text | AutoReply | Url
     msg.sent_at;   // Some(время) для офлайн-сообщений
     msg.offline;   // true, если сообщение ждало на сервере
+    msg.id;        // Some(cookie), как его выбрал отправитель; None из офлайн-хранилища ICQ
 }
 ```
 
@@ -478,6 +488,7 @@ ICQ-сервер принимает пароли из 6–8 символов ASC
 ```rust
 let png = std::fs::read("me.png")?;
 let id = client.set_avatar(png).await?;          // JPEG, GIF или PNG, до 64 КБ
+client.clear_avatar().await?;                    // убрать аватар
 
 // чужой аватар
 if let Presence::Online(info) = &contact.presence {

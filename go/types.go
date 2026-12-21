@@ -14,6 +14,13 @@ const (
 	StatusDoNotDisturb Status = "do_not_disturb"
 	StatusFreeForChat  Status = "free_for_chat"
 	StatusInvisible    Status = "invisible"
+	// The five ICQ 6 / QIP statuses. Older clients see lunch as away and
+	// the other four as online.
+	StatusLunch      Status = "lunch"
+	StatusEvil       Status = "evil"
+	StatusDepression Status = "depression"
+	StatusAtHome     Status = "at_home"
+	StatusAtWork     Status = "at_work"
 )
 
 // TypingState is a "typing…" notification state.
@@ -195,6 +202,11 @@ type Event struct {
 	Kind    string `json:"kind"`    // "text", "auto_reply" or "url"
 	SentAt  *int64 `json:"sent_at"` // Unix time; nil for a message that just arrived
 	Offline bool   `json:"offline"`
+
+	// message, message_acked: the message's OSCAR cookie as 16 hex digits,
+	// the value SendMessageWithID returned to its sender. Empty for messages
+	// from the ICQ offline store, which keeps no cookie.
+	ID string `json:"id"`
 
 	// message_acked
 	To uint32 `json:"to"`

@@ -20,15 +20,15 @@ Python.
 |---|---|
 | Sign-on | MD5 login and TLS. If the connection drops, the client reconnects with backoff and keeps the status, texts and contact list. Use TLS: without it a recorded login can be cracked offline |
 | Contact list | Groups and contacts: add, remove, rename, move. Aliases and "awaiting authorization". Cached between runs, so an unchanged list is not downloaded again |
-| Presence | For every contact, and for anyone else on request (`watch_presence`), as events: Online, Away, N/A, Occupied, DND, Free for chat or Invisible, plus idle time, online since and avatar |
+| Presence | For every contact, and for anyone else on request (`watch_presence`), as events: Online, Away, N/A, Occupied, DND, Free for chat, Invisible, and the ICQ 6 / QIP statuses Lunch, Evil, Depression, At home and At work, plus idle time, online since and avatar |
 | Statuses | Status text, x-status (36 mood icons, as in Jimm, QIP and Miranda) with its title and description, and away message. Set your own and read contacts', from the server or straight from their QIP, Miranda or Jimm. An event tells you who read yours |
 | Clients | Detects a contact's client (QIP, Miranda, Jimm, ICQ 6, Kopete, …). Presents itself as Jimm or one of 15 presets |
-| Messages | Send and receive, including UTF-16, emoji and cp1251 from old clients. Delivery acks, "typing…", auto-replies, and messages that old clients relay through the server |
+| Messages | Send and receive, including UTF-16, emoji and cp1251 from old clients. Delivery acks, "typing…", auto-replies, and messages that old clients relay through the server. Every message has an id (its OSCAR cookie) that sender and recipient both see, to build read receipts or edits on |
 | Offline | Offline messages fetched after sign-on, then deleted on the server |
 | Authorization | Request, reply, "you were added", pre-authorization, remove yourself from someone's list |
 | Privacy | Ignore list, visible and invisible lists, privacy modes, "authorization required", web aware |
 | Directory and profile | Search by UIN, e-mail or name. Short and full profiles, editing your own, changing the password |
-| Avatars | Upload your own, download contacts' |
+| Avatars | Upload or remove your own, download contacts' |
 
 ## Platforms
 
@@ -151,7 +151,7 @@ while let Some(event) = events.recv().await {
     match event {
         Event::RosterLoaded(roster) => { /* groups and contacts */ }
         Event::PresenceChanged { uin, presence } => { /* … */ }
-        Event::MessageReceived(msg) => client.send_message(msg.from, "got it").await?,
+        Event::MessageReceived(msg) => { client.send_message(msg.from, "got it").await?; }
         _ => {}
     }
 }

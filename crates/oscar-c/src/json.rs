@@ -27,6 +27,11 @@ pub enum Status {
     DoNotDisturb,
     FreeForChat,
     Invisible,
+    Lunch,
+    Evil,
+    Depression,
+    AtHome,
+    AtWork,
 }
 
 impl From<sdk::Status> for Status {
@@ -39,6 +44,11 @@ impl From<sdk::Status> for Status {
             sdk::Status::DoNotDisturb => Self::DoNotDisturb,
             sdk::Status::FreeForChat => Self::FreeForChat,
             sdk::Status::Invisible => Self::Invisible,
+            sdk::Status::Lunch => Self::Lunch,
+            sdk::Status::Evil => Self::Evil,
+            sdk::Status::Depression => Self::Depression,
+            sdk::Status::AtHome => Self::AtHome,
+            sdk::Status::AtWork => Self::AtWork,
         }
     }
 }
@@ -53,6 +63,11 @@ impl From<Status> for sdk::Status {
             Status::DoNotDisturb => Self::DoNotDisturb,
             Status::FreeForChat => Self::FreeForChat,
             Status::Invisible => Self::Invisible,
+            Status::Lunch => Self::Lunch,
+            Status::Evil => Self::Evil,
+            Status::Depression => Self::Depression,
+            Status::AtHome => Self::AtHome,
+            Status::AtWork => Self::AtWork,
         }
     }
 }
@@ -562,9 +577,12 @@ pub enum Event {
         kind: &'static str,
         sent_at: Option<u64>,
         offline: bool,
+        /// See [`message_id`].
+        id: Option<String>,
     },
     MessageAcked {
         to: u32,
+        id: String,
     },
     /// Another client read this user's away message or x-status text.
     StatusRequested {
@@ -636,8 +654,12 @@ impl Event {
                 },
                 sent_at: m.sent_at.and_then(unix_secs),
                 offline: m.offline,
+                id: m.id.map(message_id),
             },
-            E::MessageAcked { to } => Self::MessageAcked { to: to.get() },
+            E::MessageAcked { to, id } => Self::MessageAcked {
+                to: to.get(),
+                id: message_id(id),
+            },
             E::StatusRequested { uin, what } => Self::StatusRequested {
                 uin: uin.get(),
                 what: match what {
@@ -690,6 +712,13 @@ impl Event {
 }
 
 // ---- helpers -----------------------------------------------------------------
+
+/// A message id (the 8-byte OSCAR cookie) as 16 lowercase hex digits. A
+/// JSON number would lose digits in PHP, Dart and JavaScript, whose integers
+/// stop at 2^63 or 2^53.
+pub fn message_id(id: u64) -> String {
+    format!("{id:016x}")
+}
 
 fn unix_secs(t: SystemTime) -> Option<u64> {
     t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())

@@ -273,11 +273,14 @@ impl Client {
     // ---- messages ---------------------------------------------------------
 
     /// Sends a text message. If the recipient is offline the server stores
-    /// it. Returns when the server accepted it.
+    /// it. Returns when the server accepted it, with the message's id: its
+    /// OSCAR cookie, which the recipient sees as [`Message::id`](crate::Message::id). The SDK
+    /// gives it no meaning of its own; use it to tie your own data to the
+    /// message (read receipts, edits, deletes).
     ///
     /// Fails with [`Error::InvalidArgument`] for an empty text or one over
     /// [`MAX_MESSAGE_BYTES`]: about 8000 ASCII characters or 4000 Cyrillic.
-    pub async fn send_message(&self, to: Uin, text: impl Into<String>) -> Result<()> {
+    pub async fn send_message(&self, to: Uin, text: impl Into<String>) -> Result<u64> {
         let text = text.into();
         if text.is_empty() {
             return Err(Error::InvalidArgument("message is empty"));
@@ -287,13 +290,15 @@ impl Client {
                 "message too long: over 8000 bytes when encoded",
             ));
         }
+        let cookie = rand::random();
         let message = SendMessage {
-            cookie: rand::random(),
+            cookie,
             to: to.to_string(),
             text,
             store_offline: true,
         };
-        self.call(|r| Command::SendMessage(message, r)).await
+        self.call(|r| Command::SendMessage(message, r)).await?;
+        Ok(cookie)
     }
 
     /// Tells `to` that this user is typing, paused, or stopped.
@@ -634,6 +639,13 @@ impl Client {
             .await?;
         self.feedbag_applied(FeedbagOp::SetIcon(id.clone())).await?;
         Ok(id)
+    }
+
+    /// Removes the avatar: contacts stop seeing it. Uploads nothing; it
+    /// stores the well-known "no icon" id, as AIM and ICQ clients do.
+    pub async fn clear_avatar(&self) -> Result<()> {
+        self.feedbag_applied(FeedbagOp::SetIcon(AvatarId::cleared_icon()))
+            .await
     }
 
     /// Downloads the avatar `id` that `uin` advertises (see

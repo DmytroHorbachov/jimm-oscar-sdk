@@ -61,6 +61,11 @@ for ev, err := range client.Events(ctx) {
 `Client` можно использовать из нескольких горутин: одна читает события,
 другие отправляют. Каждый вызов блокирует свою горутину до ответа сервера.
 
+Ожидание событий ничего не стоит. Одна горутина пакета следит за всеми
+клиентами процесса одним нативным вызовом (`jimm_wait`) и просыпается, только
+когда у кого-то есть события. Поэтому процесс с сотнями клиентов в простое
+спит: ни потока на клиента, ни периодических пробуждений.
+
 Всегда вызывайте `Close`. Клиент, брошенный без `Close`, выйдет из сети,
 когда его найдёт сборщик мусора, а это может быть сильно позже. До тех пор он
 остаётся онлайн и хранит до 10 000 непрочитанных событий (дальше самые старые
@@ -114,6 +119,7 @@ for ev, err := range client.Events(ctx) {
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | away-сообщение и описание x-статуса контакта; `nil`, если нет или нет ответа за 5 с. Событие `EventStatusRequested` (`UIN`, `What`) — кто прочитал ваши |
 | `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
+| `SendMessageWithID(to, text) (string, error)` | то же и возвращает id сообщения (16 шестнадцатеричных цифр), который получатель видит в `Event.ID` |
 | `SetTyping(to, TypingState)` | «печатает…» |
 | `WatchPresence(uins...)` | статусы людей не из контакт-листа, пока живо соединение: после переподключения вызвать снова на `EventConnected` |
 | `Roster() (*Roster, error)` | контакт-лист со статусами |
@@ -126,7 +132,7 @@ for ev, err := range client.Events(ctx) {
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | свой профиль |
 | `ChangePassword(password)` | 6–8 символов ASCII; нужен TLS или `AllowPasswordChangeWithoutTLS` |
-| `SetAvatar(image) (*AvatarRef, error)`, `FetchAvatar(uin, ref)` | аватары |
+| `SetAvatar(image) (*AvatarRef, error)`, `ClearAvatar()`, `FetchAvatar(uin, ref)` | аватары |
 | `Call(method, args, out)` | любой метод библиотеки по имени (см. [PHP.md](PHP.md#методы)) |
 | `Close()` | выйти из сети; можно вызывать дважды |
 

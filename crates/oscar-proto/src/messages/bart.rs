@@ -5,6 +5,10 @@ use crate::buf::{Reader, Writer};
 use crate::consts::{bart, family};
 use crate::error::Result;
 
+/// The well-known hash that means "no icon". The server needs no stored
+/// asset for it.
+const CLEAR_ICON: [u8; 5] = [0x02, 0x01, 0xD2, 0x04, 0x72];
+
 /// Identifies an asset: its type and MD5 hash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BartId {
@@ -28,8 +32,17 @@ impl BartId {
     /// Whether this id means "no icon": an empty hash or the well-known
     /// placeholder `02 01 d2 04 72`.
     pub fn is_cleared(&self) -> bool {
-        const CLEAR_ICON: [u8; 5] = [0x02, 0x01, 0xD2, 0x04, 0x72];
         self.hash.is_empty() || self.hash == CLEAR_ICON
+    }
+
+    /// The buddy icon id that removes the icon: what AIM and ICQ clients
+    /// store in the feedbag when the user deletes their avatar.
+    pub fn cleared_icon() -> Self {
+        Self {
+            kind: bart::TYPE_BUDDY_ICON,
+            flags: 0,
+            hash: CLEAR_ICON.to_vec(),
+        }
     }
 
     /// Hash as lowercase hex.

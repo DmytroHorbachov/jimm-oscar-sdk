@@ -95,9 +95,11 @@ void main() {
     await expectLater(bob.setXStatus(36), kind(ErrorKind.invalidArgument));
 
     final text = 'Привет из Dart 👋 ${DateTime.now().microsecondsSinceEpoch}';
-    await alice.sendMessage(100002, text);
+    final id = await alice.sendMessage(100002, text);
     final msg = await waitFor(bob, (e) => e.type == EventType.message && e.text == text);
     expect([msg.sender, msg.kind, msg.offline], [100001, 'text', false]);
+    expect(id, hasLength(16));
+    expect(msg.id, id);
 
     await bob.setTyping(100001, TypingState.typing);
     final typing = await waitFor(alice, (e) => e.type == EventType.typing && e.uin == 100002);

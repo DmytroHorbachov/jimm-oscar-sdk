@@ -123,10 +123,11 @@ public final class LiveTest {
             throwsKind(ErrorKind.INVALID_ARGUMENT, () -> bob.setXStatus(36), "x-status 36");
 
             String text = "Привет из Java 👋 " + Long.toString(System.nanoTime(), 36);
-            alice.sendMessage(100002, text);
+            String id = alice.sendMessage(100002, text);
             Event msg = waitFor(bob, e -> Event.TYPE_MESSAGE.equals(e.type()) && text.equals(e.text()));
             check(msg != null, "Cyrillic and emoji message delivered");
             check(msg.sender() == 100001 && "text".equals(msg.kind()) && !msg.offline(), "message fields");
+            check(id != null && id.length() == 16 && id.equals(msg.id()), "message id seen by both sides");
 
             bob.setTyping(100001, TypingState.TYPING);
             Event typing = waitFor(alice, e -> Event.TYPE_TYPING.equals(e.type()) && e.uin() == 100002);

@@ -373,11 +373,18 @@ pub fn decode_reply(data: &[u8], legacy: LegacyCharset) -> Reply {
 pub const fn away_request_kind(status: crate::Status) -> Option<u8> {
     use crate::Status as S;
     match status {
-        S::Away => Some(TYPE_AWAY),
+        // lunch carries the away bit, so older clients ask for it as away
+        S::Away | S::Lunch => Some(TYPE_AWAY),
         S::Occupied => Some(TYPE_OCCUPIED),
         S::NotAvailable => Some(TYPE_NOT_AVAILABLE),
         S::DoNotDisturb => Some(TYPE_DND),
-        S::Online | S::FreeForChat | S::Invisible => None,
+        S::Online
+        | S::FreeForChat
+        | S::Invisible
+        | S::Evil
+        | S::Depression
+        | S::AtHome
+        | S::AtWork => None,
     }
 }
 

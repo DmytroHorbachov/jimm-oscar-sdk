@@ -89,6 +89,15 @@ public final class Event {
         return getBoolean("offline");
     }
 
+    /**
+     * {@code message}, {@code message_acked}: the message's OSCAR cookie as 16
+     * hex digits, what {@link JimmClient#sendMessage} returned to its sender.
+     * Null for messages from the ICQ offline store, which keeps no cookie.
+     */
+    public String id() {
+        return getString("id");
+    }
+
     /** The {@code uin} field of presence, typing and authorization events. */
     public long uin() {
         return getLong("uin");

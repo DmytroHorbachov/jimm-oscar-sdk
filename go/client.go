@@ -220,7 +220,21 @@ func (c *Client) SetIdle(seconds uint32) error {
 // SendMessage sends a text message: up to 8000 bytes as encoded on the wire.
 // A TimeoutError means the message may still have been delivered.
 func (c *Client) SendMessage(to uint32, text string) error {
-	return c.Call("send_message", m{"to": to, "text": text}, nil)
+	_, err := c.SendMessageWithID(to, text)
+	return err
+}
+
+// SendMessageWithID is SendMessage that also returns the message's id: its
+// OSCAR cookie as 16 hex digits. The recipient sees the same value in the
+// message event's ID, and the message_acked event carries it too. The SDK
+// gives it no meaning; use it to tie your own data to the message (read
+// receipts, edits, deletes).
+func (c *Client) SendMessageWithID(to uint32, text string) (string, error) {
+	var id string
+	if err := c.Call("send_message", m{"to": to, "text": text}, &id); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // SetTyping sends a "typing…" notification.
@@ -410,6 +424,11 @@ func (c *Client) SetAvatar(image []byte) (*AvatarRef, error) {
 		return nil, err
 	}
 	return &ref, nil
+}
+
+// ClearAvatar removes the avatar: contacts stop seeing it.
+func (c *Client) ClearAvatar() error {
+	return c.Call("clear_avatar", nil, nil)
 }
 
 // FetchAvatar downloads a contact's avatar; take ref from its Presence.

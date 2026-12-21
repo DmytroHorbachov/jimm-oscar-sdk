@@ -113,10 +113,11 @@ $bob->setXStatus(null);
 throws(InvalidArgumentException::class, fn () => $bob->setXStatus(36), 'x-status 36');
 
 $text = 'Привет из PHP 👋 ' . bin2hex(random_bytes(4));
-$alice->sendMessage(100002, $text);
+$id = $alice->sendMessage(100002, $text);
 $message = waitFor($bob, fn ($e) => $e['type'] === 'message' && $e['text'] === $text);
 check($message !== null, 'Cyrillic and emoji message delivered');
 check($message['sender'] === 100001 && $message['kind'] === 'text' && $message['offline'] === false, 'message fields');
+check(strlen($id) === 16 && $message['id'] === $id, 'message id seen by both sides');
 
 $bob->setTyping(100001, TypingState::Typing);
 $typing = waitFor($alice, fn ($e) => $e['type'] === 'typing' && $e['uin'] === 100002);

@@ -146,8 +146,8 @@ Each event is an array with a `type` key:
 | `roster_loaded` | `roster` | the contact list after sign-on |
 | `roster_changed` | `roster` | the contact list changed |
 | `presence_changed` | `uin`, `presence` | a contact changed status |
-| `message` | `sender`, `text`, `kind`, `sent_at`, `offline` | a message arrived |
-| `message_acked` | `to` | the server accepted our message |
+| `message` | `sender`, `text`, `kind`, `sent_at`, `offline`, `id` | a message arrived |
+| `message_acked` | `to`, `id` | the server accepted our message |
 | `status_requested` | `uin`, `what` | another client read our `away_message` or `x_status` text; the SDK answered it |
 | `typing` | `uin`, `state` | a contact is typing: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | someone asks us for authorization |
@@ -167,6 +167,9 @@ Each event is an array with a `type` key:
 * `sent_at`: the Unix send time, or `null` if the message just arrived. For
   offline messages it is accurate to the minute.
 * `offline`: `true` if the message arrived while we were offline.
+* `id`: the message's OSCAR cookie as 16 hex digits, what the sender's
+  `sendMessage()` returned; `null` for messages from the ICQ offline store.
+  Use it for your own read receipts or edits.
 
 Values of `disconnected.reason`:
 
@@ -237,7 +240,7 @@ A UIN is always an integer.
 | `rosterCache(): string` | the contact list as bytes for the `roster_cache` option |
 | `Client::clientProfiles(): array` | client presets: `key`, `name` (no connection needed) |
 | `Client::xStatuses(): array` | every mood: `id`, `label` (no connection needed) |
-| `sendMessage(int $to, string $text)` | send a message: up to 8000 bytes as encoded on the wire, that is ~8000 Latin letters or ~4000 Cyrillic characters; longer gives `InvalidArgumentException` |
+| `sendMessage(int $to, string $text): string` | returns the message id (see `id` in [events](#events)); send a message: up to 8000 bytes as encoded on the wire, that is ~8000 Latin letters or ~4000 Cyrillic characters; longer gives `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | "typing…" |
 | `watchPresence(array $uins)` | presence of people who are not contacts, until the connection ends: call it again on `connected` |
 | `roster(): array` | contact list with statuses |
@@ -265,6 +268,7 @@ A UIN is always an integer.
 | `updateNotes(string $notes)` | "about me" |
 | `changePassword(string $new)` | change the password: 6–8 ASCII characters; otherwise `InvalidArgumentException`. Needs TLS or `allow_password_change_without_tls`, because the new password is sent in clear text. If the reply times out, the change may have happened: on the next reconnect the SDK tries the new password when the old one is refused |
 | `setAvatar(string $imageBytes): array` | upload an avatar (JPEG/GIF/PNG up to 64 KB) |
+| `clearAvatar()` | remove your avatar |
 | `fetchAvatar(int $uin, array $avatar): string` | download someone's avatar; take `$avatar` from `presence` |
 | `close()` | sign off |
 | `call(string $method, array $args): mixed` | call a library method by name (low level) |

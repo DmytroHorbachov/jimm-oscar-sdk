@@ -246,10 +246,17 @@ final class Client
         $this->call('set_idle', ['seconds' => $seconds]);
     }
 
-    /** Sends a text message: up to 8000 bytes as encoded on the wire. */
-    public function sendMessage(int $to, string $text): void
+    /**
+     * Sends a text message: up to 8000 bytes as encoded on the wire.
+     *
+     * Returns the message's id: its OSCAR cookie as 16 hex digits. The
+     * recipient sees it as the `id` of the `message` event, and
+     * `message_acked` carries it too. Use it to tie your own data to the
+     * message (read receipts, edits, deletes).
+     */
+    public function sendMessage(int $to, string $text): string
     {
-        $this->call('send_message', ['to' => $to, 'text' => $text]);
+        return $this->call('send_message', ['to' => $to, 'text' => $text]);
     }
 
     public function setTyping(int $to, TypingState $state): void
@@ -457,6 +464,12 @@ final class Client
     public function changePassword(string $newPassword): void
     {
         $this->call('change_password', ['password' => $newPassword]);
+    }
+
+    /** Removes the avatar: contacts stop seeing it. */
+    public function clearAvatar(): void
+    {
+        $this->call('clear_avatar');
     }
 
     /**

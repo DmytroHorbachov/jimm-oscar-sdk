@@ -14,6 +14,19 @@
   to 34.
 - `bench/`: benchmarks against JOscarLib, the Java library the Jimm bots used
   before; results in `bench/results/`.
+- Message ids: every message carries its OSCAR cookie, the 8-byte number the
+  sender picks. `send_message` returns it, `MessageAcked` and the incoming
+  `Message` carry it (`id`), so both sides can refer to the same message for
+  their own read receipts, edits or deletes. In the C library and the
+  wrappers it is 16 hex digits. Go keeps `SendMessage` as it was and adds
+  `SendMessageWithID`; in Rust `send_message` now returns `u64` instead of
+  `()`.
+- Five more statuses, from ICQ 6 and QIP: `Lunch`, `Evil`, `Depression`,
+  `AtHome`, `AtWork`. Clients older than those see lunch as away and the rest
+  as online.
+- `clear_avatar()`: removes your avatar, as AIM and ICQ clients do, by storing
+  the well-known "no icon" id. In all wrappers: `clearAvatar`, Go
+  `ClearAvatar`.
 
 ## 0.6.0 — 2026-12-17
 

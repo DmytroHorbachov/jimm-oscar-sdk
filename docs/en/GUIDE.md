@@ -116,7 +116,7 @@ while let Some(event) = events.recv().await {
         Event::RosterChanged(roster) => show_roster(&roster),
         Event::PresenceChanged { uin, presence } => update_dot(uin, &presence),
         Event::MessageReceived(msg) => show_message(&msg),
-        Event::MessageAcked { to } => mark_delivered(to),
+        Event::MessageAcked { to, id } => mark_delivered(to, id),
         Event::StatusRequested { uin, what } => note_reader(uin, what),
         Event::Typing { uin, state } => show_typing(uin, state),
         Event::AuthorizationRequested { uin, reason } => ask_user(uin, &reason),
@@ -162,7 +162,9 @@ client.set_idle(Duration::ZERO).await?;             // active again
 ```
 
 Statuses: `Online`, `Away`, `NotAvailable`, `Occupied`, `DoNotDisturb`,
-`FreeForChat`, `Invisible`. The last chosen status survives a reconnect.
+`FreeForChat`, `Invisible`, and the five from ICQ 6 and QIP: `Lunch`, `Evil`,
+`Depression`, `AtHome`, `AtWork`. Clients older than those see lunch as away
+and the other four as online. The last chosen status survives a reconnect.
 
 A contact's status:
 
@@ -262,11 +264,17 @@ Miranda, QIP 2005, QIP Infium, QIP PDA (Symbian and Windows), ICQ 5.1, ICQ 6,
 
 ```rust
 let bob: Uin = "100002".parse()?;
-client.send_message(bob, "Привет 👋").await?;
+let id = client.send_message(bob, "Привет 👋").await?;
 ```
 
-- `Ok(())` means the server accepted the message. If the recipient is offline,
+- `Ok(id)` means the server accepted the message. If the recipient is offline,
   the server stores it as an offline message.
+- `id` is the message's OSCAR cookie, a `u64` the SDK picks at random. The
+  recipient sees the same number as `msg.id`, and `MessageAcked` carries it.
+  The SDK gives it no meaning: use it to build your own features on top, such
+  as read receipts, edits or deletes. In the C library and the wrappers it is
+  a string of 16 hex digits, because PHP, Dart and JavaScript lose digits of
+  large JSON numbers.
 - The text goes out in the best encoding: ASCII as is, everything else as
   UTF-16, so Cyrillic and emoji arrive intact.
 - The SDK does not send text longer than `MAX_MESSAGE_BYTES` (8000 bytes as
@@ -283,6 +291,7 @@ Event::MessageReceived(msg) => {
     msg.kind;      // Text | AutoReply | Url
     msg.sent_at;   // Some(time) for offline messages
     msg.offline;   // true if the message waited on the server
+    msg.id;        // Some(cookie) as the sender chose it; None from the ICQ offline store
 }
 ```
 
@@ -480,6 +489,7 @@ reconnect, it signs on with the new one.
 ```rust
 let png = std::fs::read("me.png")?;
 let id = client.set_avatar(png).await?;          // JPEG, GIF or PNG, up to 64 KB
+client.clear_avatar().await?;                    // remove it
 
 // someone else's avatar
 if let Presence::Online(info) = &contact.presence {

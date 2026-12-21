@@ -8,7 +8,14 @@ public enum Status implements Json.WireValue {
     OCCUPIED("occupied"),
     DO_NOT_DISTURB("do_not_disturb"),
     FREE_FOR_CHAT("free_for_chat"),
-    INVISIBLE("invisible");
+    INVISIBLE("invisible"),
+    // The five ICQ 6 / QIP statuses. Older clients see lunch as away and the
+    // other four as online.
+    LUNCH("lunch"),
+    EVIL("evil"),
+    DEPRESSION("depression"),
+    AT_HOME("at_home"),
+    AT_WORK("at_work");
 
     private final String wire;
 

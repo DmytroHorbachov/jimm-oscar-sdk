@@ -149,12 +149,13 @@ func TestLive(t *testing.T) {
 	}
 
 	text := "Привет из Go 👋 " + strconv.FormatInt(time.Now().UnixNano(), 36)
-	if err := alice.SendMessage(100002, text); err != nil {
-		t.Fatal(err)
+	id, err := alice.SendMessageWithID(100002, text)
+	if err != nil || len(id) != 16 {
+		t.Fatalf("send: %q %v", id, err)
 	}
 	msg := waitFor(bob, func(e Event) bool { return e.Type == EventMessage && e.Text == text })
-	if msg == nil || msg.Sender != 100001 || msg.Kind != "text" || msg.Offline {
-		t.Fatalf("message: %+v", msg)
+	if msg == nil || msg.Sender != 100001 || msg.Kind != "text" || msg.Offline || msg.ID != id {
+		t.Fatalf("message: %+v, want id %s", msg, id)
 	}
 
 	if err := bob.SetTyping(100001, TypingTyping); err != nil {

@@ -175,7 +175,12 @@ class JimmClient {
 
   /// Sends a text message: up to 8000 bytes as encoded on the wire. On
   /// [ErrorKind.timeout] the message may still have been delivered.
-  Future<void> sendMessage(int to, String text) => call('send_message', {'to': to, 'text': text});
+  ///
+  /// Returns the message's id: its OSCAR cookie as 16 hex digits. The
+  /// recipient sees it as [OscarEvent.id], and `message_acked` carries it
+  /// too. Use it to tie your own data to the message (read receipts, edits).
+  Future<String> sendMessage(int to, String text) async =>
+      (await call('send_message', {'to': to, 'text': text})) as String;
 
   /// Sends a "typing…" notification.
   Future<void> setTyping(int to, TypingState state) => call('set_typing', {'to': to, 'state': state.wire});
@@ -274,6 +279,9 @@ class JimmClient {
   /// Uploads and sets the avatar (JPEG, GIF or PNG up to 64 KiB); returns its reference.
   Future<Map<String, Object?>> setAvatar(List<int> image) async =>
       (await call('set_avatar', {'image': base64Encode(image)})) as Map<String, Object?>;
+
+  /// Removes the avatar: contacts stop seeing it.
+  Future<void> clearAvatar() => call('clear_avatar');
 
   /// Downloads a contact's avatar; take [avatar] from the contact's presence.
   Future<List<int>> fetchAvatar(int uin, Map<String, Object?> avatar) async {

@@ -60,6 +60,11 @@ client reconnects by itself and reports `disconnected` and `reconnecting`.
 A `Client` is safe for concurrent use: one goroutine may poll while others
 send. Every call blocks its goroutine until the server answers.
 
+Waiting for events costs nothing. One goroutine of the package watches every
+client of the process in a single native call (`jimm_wait`) and wakes only
+when some client has events, so a process with hundreds of idle clients
+sleeps: no thread per client, no periodic wake-ups.
+
 Always `Close` a client. One that is dropped without `Close` is signed off
 when the garbage collector finds it, which may be much later. Until then it
 stays online and keeps up to 10 000 unread events (then the oldest are
@@ -113,6 +118,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | a contact's away message and x-status text; `nil` if none or no answer in 5 s. Event `EventStatusRequested` (`UIN`, `What`) tells who read yours |
 | `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
+| `SendMessageWithID(to, text) (string, error)` | the same, and returns the message id (16 hex digits) that the recipient sees as `Event.ID` |
 | `SetTyping(to, TypingState)` | "typing…" |
 | `WatchPresence(uins...)` | presence of people who are not contacts, until the connection ends: call it again on `EventConnected` |
 | `Roster() (*Roster, error)` | contact list with presence |
@@ -125,7 +131,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | own profile |
 | `ChangePassword(password)` | 6–8 ASCII characters; needs TLS or `AllowPasswordChangeWithoutTLS` |
-| `SetAvatar(image) (*AvatarRef, error)`, `FetchAvatar(uin, ref)` | avatars |
+| `SetAvatar(image) (*AvatarRef, error)`, `ClearAvatar()`, `FetchAvatar(uin, ref)` | avatars |
 | `Call(method, args, out)` | any native method by name (see [PHP.md](PHP.md#methods)) |
 | `Close()` | sign off; safe to call twice |
 

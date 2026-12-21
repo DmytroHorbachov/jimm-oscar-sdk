@@ -525,8 +525,7 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
         }
         "send_message" => {
             let a: MessageArgs = parse(args)?;
-            c.send_message(uin(a.to)?, a.text).await?;
-            done
+            json!(json::message_id(c.send_message(uin(a.to)?, a.text).await?))
         }
         "set_typing" => {
             let a: TypingArgs = parse(args)?;
@@ -668,6 +667,10 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
             let a: AvatarUpload = parse(args)?;
             let id = c.set_avatar(json::decode_bytes(&a.image)?).await?;
             to_value(json::Avatar::from(id))?
+        }
+        "clear_avatar" => {
+            c.clear_avatar().await?;
+            done
         }
         "fetch_avatar" => {
             let a: AvatarFetch = parse(args)?;

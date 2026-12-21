@@ -268,9 +268,14 @@ public final class JimmClient implements AutoCloseable {
     /**
      * Sends a text message: up to 8000 bytes as encoded on the wire. On a
      * {@code TIMEOUT} the message may still have been delivered.
+     *
+     * @return the message's id: its OSCAR cookie as 16 hex digits. The
+     *     recipient sees it as {@link Event#id()}, and {@code message_acked}
+     *     carries it too. Use it to tie your own data to the message (read
+     *     receipts, edits, deletes).
      */
-    public void sendMessage(long to, String text) {
-        call("send_message", args("to", to, "text", text));
+    public String sendMessage(long to, String text) {
+        return (String) call("send_message", args("to", to, "text", text));
     }
 
     /** Sends a "typing…" notification. */
@@ -443,6 +448,11 @@ public final class JimmClient implements AutoCloseable {
     @SuppressWarnings("unchecked")
     public Map<String, Object> setAvatar(byte[] image) {
         return (Map<String, Object>) call("set_avatar", args("image", Base64.getEncoder().encodeToString(image)));
+    }
+
+    /** Removes the avatar: contacts stop seeing it. */
+    public void clearAvatar() {
+        call("clear_avatar", null);
     }
 
     /** Downloads a contact's avatar; take {@code avatar} from the contact's presence. */

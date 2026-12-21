@@ -129,6 +129,16 @@ pub enum OnlineStatus {
     FreeForChat,
     /// Invisible.
     Invisible,
+    /// Out to lunch. Older clients see it as away.
+    Lunch,
+    /// Evil.
+    Evil,
+    /// Depression.
+    Depression,
+    /// At home.
+    AtHome,
+    /// At work.
+    AtWork,
 }
 
 impl From<sdk::Status> for OnlineStatus {
@@ -141,6 +151,11 @@ impl From<sdk::Status> for OnlineStatus {
             sdk::Status::DoNotDisturb => Self::DoNotDisturb,
             sdk::Status::FreeForChat => Self::FreeForChat,
             sdk::Status::Invisible => Self::Invisible,
+            sdk::Status::Lunch => Self::Lunch,
+            sdk::Status::Evil => Self::Evil,
+            sdk::Status::Depression => Self::Depression,
+            sdk::Status::AtHome => Self::AtHome,
+            sdk::Status::AtWork => Self::AtWork,
         }
     }
 }
@@ -155,6 +170,11 @@ impl From<OnlineStatus> for sdk::Status {
             OnlineStatus::DoNotDisturb => Self::DoNotDisturb,
             OnlineStatus::FreeForChat => Self::FreeForChat,
             OnlineStatus::Invisible => Self::Invisible,
+            OnlineStatus::Lunch => Self::Lunch,
+            OnlineStatus::Evil => Self::Evil,
+            OnlineStatus::Depression => Self::Depression,
+            OnlineStatus::AtHome => Self::AtHome,
+            OnlineStatus::AtWork => Self::AtWork,
         }
     }
 }
@@ -593,6 +613,9 @@ pub struct MessageInfo {
     pub sent_at: Option<u64>,
     /// Stored on the server while offline.
     pub offline: bool,
+    /// The OSCAR cookie the sender chose, the id their `send_message`
+    /// returned. `None` for messages from the ICQ offline store.
+    pub id: Option<u64>,
 }
 
 impl From<sdk::Message> for MessageInfo {
@@ -607,6 +630,7 @@ impl From<sdk::Message> for MessageInfo {
             },
             sent_at: m.sent_at.and_then(unix_secs),
             offline: m.offline,
+            id: m.id,
         }
     }
 }
@@ -844,6 +868,8 @@ pub enum SdkEvent {
     MessageAcked {
         /// Recipient.
         to: u32,
+        /// The id `send_message` returned.
+        id: u64,
     },
     /// Another client read this user's away message or x-status text.
     StatusRequested {
@@ -926,7 +952,7 @@ impl SdkEvent {
                 presence: presence.into(),
             },
             E::MessageReceived(m) => Self::MessageReceived { message: m.into() },
-            E::MessageAcked { to } => Self::MessageAcked { to: to.get() },
+            E::MessageAcked { to, id } => Self::MessageAcked { to: to.get(), id },
             E::StatusRequested { uin, what } => Self::StatusRequested {
                 uin: uin.get(),
                 what: match what {
@@ -1143,8 +1169,9 @@ impl JimmClient {
         Ok(self.inner.watch_presence(&uins).await?)
     }
 
-    /// Sends a text message.
-    pub async fn send_message(&self, to: u32, text: String) -> Result<()> {
+    /// Sends a text message. Returns its id (the OSCAR cookie), which the
+    /// recipient sees as `MessageInfo.id`.
+    pub async fn send_message(&self, to: u32, text: String) -> Result<u64> {
         Ok(self.inner.send_message(uin(to)?, text).await?)
     }
 
@@ -1323,6 +1350,11 @@ impl JimmClient {
     /// Uploads and sets the avatar (JPEG/GIF/PNG, up to 64 KiB).
     pub async fn set_avatar(&self, image: Vec<u8>) -> Result<AvatarRef> {
         Ok(self.inner.set_avatar(image).await?.into())
+    }
+
+    /// Removes the avatar: contacts stop seeing it.
+    pub async fn clear_avatar(&self) -> Result<()> {
+        Ok(self.inner.clear_avatar().await?)
     }
 
     /// Downloads an avatar a contact advertises.

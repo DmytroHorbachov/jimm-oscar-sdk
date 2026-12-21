@@ -8,7 +8,15 @@ enum Status {
   occupied('occupied'),
   doNotDisturb('do_not_disturb'),
   freeForChat('free_for_chat'),
-  invisible('invisible');
+  invisible('invisible'),
+
+  // The five ICQ 6 / QIP statuses. Older clients see lunch as away and the
+  // other four as online.
+  lunch('lunch'),
+  evil('evil'),
+  depression('depression'),
+  atHome('at_home'),
+  atWork('at_work');
 
   const Status(this.wire);
   final String wire;
@@ -171,6 +179,11 @@ class OscarEvent {
 
   /// `message`: whether it arrived while we were offline.
   bool get offline => data['offline'] == true;
+
+  /// `message`, `message_acked`: the message's OSCAR cookie as 16 hex
+  /// digits, what [OscarClient.sendMessage] returned to its sender. Null for
+  /// messages from the ICQ offline store, which keeps no cookie.
+  String? get id => data['id'] as String?;
 
   /// `message`: when it was sent, or null if it just arrived.
   DateTime? get sentAt {

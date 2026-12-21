@@ -145,8 +145,8 @@ $client = Client::connect($host, $port, $uin, $password, [
 | `roster_loaded` | `roster` | контакт-лист после входа |
 | `roster_changed` | `roster` | контакт-лист изменился |
 | `presence_changed` | `uin`, `presence` | контакт сменил статус |
-| `message` | `sender`, `text`, `kind`, `sent_at`, `offline` | пришло сообщение |
-| `message_acked` | `to` | сервер принял наше сообщение |
+| `message` | `sender`, `text`, `kind`, `sent_at`, `offline`, `id` | пришло сообщение |
+| `message_acked` | `to`, `id` | сервер принял наше сообщение |
 | `status_requested` | `uin`, `what` | другой клиент прочитал наше `away_message` или описание `x_status`; SDK уже ответил |
 | `typing` | `uin`, `state` | контакт печатает: `typing`, `paused`, `stopped` |
 | `authorization_requested` | `uin`, `reason` | у нас просят авторизацию |
@@ -165,6 +165,9 @@ $client = Client::connect($host, $port, $uin, $password, [
 * `sent_at`: Unix-время отправки или `null`, если сообщение только что
   пришло. Для офлайн-сообщений точность до минуты.
 * `offline`: `true`, если сообщение пришло, пока мы были не в сети.
+* `id`: cookie сообщения в OSCAR, 16 шестнадцатеричных цифр, то, что вернул
+  `sendMessage()` у отправителя; `null` для сообщений из офлайн-хранилища ICQ.
+  На нём можно строить свои подтверждения прочтения или правку.
 
 Значения `disconnected.reason`:
 
@@ -235,7 +238,7 @@ UIN везде — целое число.
 | `rosterCache(): string` | контакт-лист в байтах для опции `roster_cache` |
 | `Client::clientProfiles(): array` | пресеты клиентов: `key`, `name` (без подключения) |
 | `Client::xStatuses(): array` | все x-статусы: `id`, `label` (без подключения) |
-| `sendMessage(int $to, string $text)` | отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |
+| `sendMessage(int $to, string $text): string` | возвращает id сообщения (см. `id` в [событиях](#события)); отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |
 | `setTyping(int $to, TypingState $s)` | «печатает…» |
 | `watchPresence(array $uins)` | статусы людей не из контакт-листа, пока живо соединение: после переподключения вызвать снова на `connected` |
 | `roster(): array` | контакт-лист со статусами |
@@ -263,6 +266,7 @@ UIN везде — целое число.
 | `updateNotes(string $notes)` | «о себе» |
 | `changePassword(string $new)` | сменить пароль: 6–8 символов ASCII; иначе `InvalidArgumentException`. Нужен TLS или `allow_password_change_without_tls`, потому что новый пароль идёт открытым текстом. Если ответ не пришёл (таймаут), смена могла пройти: при следующем переподключении SDK попробует новый пароль, если старый не подойдёт |
 | `setAvatar(string $imageBytes): array` | загрузить аватар (JPEG/GIF/PNG до 64 КБ) |
+| `clearAvatar()` | убрать свой аватар |
 | `fetchAvatar(int $uin, array $avatar): string` | скачать чужой аватар, `$avatar` берётся из `presence` |
 | `close()` | выйти из сети |
 | `call(string $method, array $args): mixed` | вызвать метод библиотеки по имени (низкий уровень) |

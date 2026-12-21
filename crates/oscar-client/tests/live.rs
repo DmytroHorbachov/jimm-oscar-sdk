@@ -149,7 +149,7 @@ async fn full_scenario() {
     assert_eq!(contact.group_id, friends);
 
     // -- messages ------------------------------------------------------------
-    alice
+    let sent_id = alice
         .send_message(bob_uin, "Привет, Bob 👋")
         .await
         .expect("send");
@@ -161,6 +161,14 @@ async fn full_scenario() {
     assert_eq!(message.text, "Привет, Bob 👋");
     assert_eq!(message.kind, MessageKind::Text);
     assert!(!message.offline);
+    // both sides know the message by the same id
+    assert_eq!(message.id, Some(sent_id));
+    let acked = wait_for(&mut alice_events, "ack", |e| match e {
+        Event::MessageAcked { to, id } if to == bob_uin => Some(id),
+        _ => None,
+    })
+    .await;
+    assert_eq!(acked, sent_id);
 
     bob.send_message(alice_uin, "plain ascii").await.unwrap();
     let reply = wait_for(&mut alice_events, "reply", |e| match e {
@@ -202,6 +210,18 @@ async fn full_scenario() {
             .status(),
         Some(Status::Away)
     );
+    // the ICQ 6 / QIP statuses pass through the server unchanged
+    bob.set_status(Status::AtWork).await.unwrap();
+    wait_for(&mut alice_events, "bob at work", |e| match e {
+        Event::PresenceChanged { uin, presence }
+            if uin == bob_uin && presence.status() == Some(Status::AtWork) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    bob.set_status(Status::Away).await.unwrap();
 
     // -- organize ------------------------------------------------------------
     alice
@@ -306,6 +326,15 @@ async fn full_scenario() {
         .await
         .expect("fetch avatar");
     assert_ne!(image, Vec::<u8>::new());
+    alice.clear_avatar().await.expect("clear avatar");
+    assert!(
+        alice
+            .roster()
+            .await
+            .unwrap()
+            .own_avatar()
+            .is_some_and(|id| id.is_cleared())
+    );
 
     // -- offline messages ----------------------------------------------------
     bob.disconnect().await.unwrap();

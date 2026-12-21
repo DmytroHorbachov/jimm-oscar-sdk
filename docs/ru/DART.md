@@ -93,7 +93,7 @@ xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` ост�
 `events()` — это `Stream<OscarEvent>`, который завершается, когда клиент
 останавливается; `poll(timeout:)` возвращает одну пачку. `OscarEvent.type` —
 константа из `EventType`. Геттеры: `sender`, `text`, `kind`, `offline`,
-`sentAt`, `uin`, `status`, `typingState`, `reason`; всё остальное — в `data`.
+`sentAt`, `id`, `uin`, `status`, `typingState`, `reason`; всё остальное — в `data`.
 Поля каждого типа — в [PHP.md](PHP.md#события).
 
 ## Методы
@@ -105,7 +105,7 @@ xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` ост�
 `removeSelfFrom`, `addToList`, `removeFromList`, `setPrivacyMode`,
 `setAuthRequired`, `searchByUin`, `searchByEmail`, `searchByName`,
 `profile`, `updateBasicInfo`, `updateMoreInfo`, `updateWorkInfo`,
-`updateNotes`, `changePassword`, `setAvatar`, `fetchAvatar`,
+`updateNotes`, `changePassword`, `setAvatar`, `clearAvatar`, `fetchAvatar`,
 `setStatusText`, `setXStatus`, `setXStatusText`, `setAwayMessage`,
 `fetchAwayMessage` (`String?`), `fetchXStatusText` (Map или null),
 `rosterCache`, `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).

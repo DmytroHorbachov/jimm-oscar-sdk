@@ -54,6 +54,9 @@ pub enum Event {
     MessageAcked {
         /// Recipient.
         to: Uin,
+        /// The id [`Client::send_message`](crate::Client::send_message)
+        /// returned for it.
+        id: u64,
     },
     /// Someone started or stopped typing.
     Typing {

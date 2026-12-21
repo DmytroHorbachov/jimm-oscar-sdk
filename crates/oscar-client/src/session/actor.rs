@@ -53,6 +53,7 @@ pub(crate) struct SessionEnd {
 enum Pending {
     MessageAck {
         to: Uin,
+        id: u64,
         reply: Reply<()>,
     },
     Icq {
@@ -318,9 +319,9 @@ impl Session {
         match incoming {
             Incoming::Error(e) => self.on_error(request_id, e.family, e.code).await?,
             Incoming::HostAck(_) => {
-                if let Some(Pending::MessageAck { to, reply }) = self.take_pending(request_id) {
+                if let Some(Pending::MessageAck { to, id, reply }) = self.take_pending(request_id) {
                     let _ = reply.send(Ok(()));
-                    self.emit(Event::MessageAcked { to });
+                    self.emit(Event::MessageAcked { to, id });
                 }
             }
             Incoming::Message(message) => self.on_message(message).await?,
@@ -466,6 +467,7 @@ impl Session {
         let sent_at = message
             .sent_at
             .map(|s| UNIX_EPOCH + Duration::from_secs(u64::from(s)));
+        let id = Some(message.cookie);
         let event = match message.content {
             Content::Text {
                 text,
@@ -481,9 +483,10 @@ impl Session {
                 sent_at,
                 // the server stamps the send time only on stored messages
                 offline: sent_at.is_some(),
+                id,
             }),
             Content::Icq { kind, text } => {
-                match icq_message_event(from, kind, text, sent_at, sent_at.is_some()) {
+                match icq_message_event(from, kind, text, sent_at, sent_at.is_some(), id) {
                     Some(event) => event,
                     None => return Ok(()),
                 }
@@ -521,6 +524,7 @@ impl Session {
                     kind: MessageKind::Text,
                     sent_at: None,
                     offline: false,
+                    id: Some(cookie),
                 }));
                 self.send_unanswered(&receipt).await?;
             }
@@ -767,7 +771,7 @@ impl Session {
         let (y, mo, d, h, mi) = m.sent;
         let sent_at = utc_to_system_time(y, mo, d, h, mi);
         let text = m.text(self.config.legacy_charset);
-        if let Some(event) = icq_message_event(from, m.kind, text, sent_at, true) {
+        if let Some(event) = icq_message_event(from, m.kind, text, sent_at, true, None) {
             self.emit(event);
         }
     }
@@ -817,7 +821,15 @@ impl Session {
                     return Ok(());
                 };
                 let id = self.request_id();
-                self.track(id, Pending::MessageAck { to, reply });
+                let cookie = message.cookie;
+                self.track(
+                    id,
+                    Pending::MessageAck {
+                        to,
+                        id: cookie,
+                        reply,
+                    },
+                );
                 let sent = self.writer.send_snac(&message, id).await;
                 self.settle_send(id, sent)?;
             }
@@ -1205,6 +1217,7 @@ fn icq_message_event(
     text: String,
     sent_at: Option<SystemTime>,
     offline: bool,
+    id: Option<u64>,
 ) -> Option<Event> {
     let message = |kind| {
         Event::MessageReceived(Message {
@@ -1213,6 +1226,7 @@ fn icq_message_event(
             kind,
             sent_at,
             offline,
+            id,
         })
     };
     Some(match kind {
