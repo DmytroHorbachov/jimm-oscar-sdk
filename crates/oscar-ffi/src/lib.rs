@@ -769,6 +769,38 @@ pub struct Profile {
     pub notes: String,
 }
 
+/// White Pages search criteria; empty strings are left out.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct WhitePagesQuery {
+    /// Exact UIN.
+    #[uniffi(default = None)]
+    pub uin: Option<u32>,
+    /// Nickname.
+    #[uniffi(default = "")]
+    pub nickname: String,
+    /// First name.
+    #[uniffi(default = "")]
+    pub first_name: String,
+    /// Last name.
+    #[uniffi(default = "")]
+    pub last_name: String,
+    /// E-mail.
+    #[uniffi(default = "")]
+    pub email: String,
+    /// Home city.
+    #[uniffi(default = "")]
+    pub city: String,
+    /// A keyword; the server matches it against users' interests.
+    #[uniffi(default = "")]
+    pub keyword: String,
+    /// Only users online now.
+    #[uniffi(default = false)]
+    pub online_only: bool,
+    /// With no nickname, everyone.
+    #[uniffi(default = false)]
+    pub everyone: bool,
+}
+
 /// A directory search hit.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SearchResult {
@@ -1358,6 +1390,24 @@ impl JimmClient {
             last_name,
             nickname,
         })
+        .await
+    }
+
+    /// Searches by several criteria at once, as jimmapp does; at least one
+    /// must be set, or `everyone`.
+    pub async fn search_white_pages(&self, query: WhitePagesQuery) -> Result<Vec<SearchResult>> {
+        let uin = query.uin.map(uin).transpose()?.map(sdk::Uin::get);
+        self.search(sdk::SearchQuery::WhitePages(sdk::WhitePagesQuery {
+            uin,
+            nickname: query.nickname,
+            first_name: query.first_name,
+            last_name: query.last_name,
+            email: query.email,
+            city: query.city,
+            keyword: query.keyword,
+            online_only: query.online_only,
+            everyone: query.everyone,
+        }))
         .await
     }
 

@@ -256,6 +256,33 @@ class JimmClient {
           {String firstName = '', String lastName = '', String nickname = ''}) =>
       _list(call('search_by_name', {'first_name': firstName, 'last_name': lastName, 'nickname': nickname}));
 
+  /// Finds users matching every set criterion at once, as jimmapp searches.
+  /// Empty strings are left out; at least one criterion must be set, or
+  /// [everyone] (with no [nickname]: everyone). [onlineOnly] keeps only
+  /// users online now and is not a criterion alone.
+  Future<List<Map<String, Object?>>> searchWhitePages({
+    int? uin,
+    String nickname = '',
+    String firstName = '',
+    String lastName = '',
+    String email = '',
+    String city = '',
+    String keyword = '',
+    bool onlineOnly = false,
+    bool everyone = false,
+  }) =>
+      _list(call('search_white_pages', {
+        if (uin != null) 'uin': uin,
+        'nickname': nickname,
+        'first_name': firstName,
+        'last_name': lastName,
+        'email': email,
+        'city': city,
+        'keyword': keyword,
+        'online_only': onlineOnly,
+        'everyone': everyone,
+      }));
+
   /// Every section of a user's profile: basic, more, work, notes.
   Future<Map<String, Object?>> profile(int uin) async => (await call('profile', {'uin': uin})) as Map<String, Object?>;
 

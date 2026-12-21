@@ -436,6 +436,30 @@ final class Client
     }
 
     /**
+     * Finds users matching every set criterion at once, as jimmapp searches.
+     * Empty strings are left out; at least one criterion must be set, or
+     * everyone (with no nickname: everyone). online_only keeps only users
+     * online now and is not a criterion alone.
+     *
+     * @param array{
+     *     uin?: int,
+     *     nickname?: string,
+     *     first_name?: string,
+     *     last_name?: string,
+     *     email?: string,
+     *     city?: string,
+     *     keyword?: string,
+     *     online_only?: bool,
+     *     everyone?: bool,
+     * } $query
+     * @return list<array<string, mixed>>
+     */
+    public function searchWhitePages(array $query): array
+    {
+        return $this->call('search_white_pages', $query);
+    }
+
+    /**
      * Every section of a user's profile.
      *
      * @return array{basic: array, more: array, work: array, notes: string}

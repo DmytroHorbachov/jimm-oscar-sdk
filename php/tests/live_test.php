@@ -140,6 +140,9 @@ check(true, 'status change accepted');
 
 $hits = $alice->searchByUin(100002);
 check(count($hits) === 1 && $hits[0]['uin'] === 100002, 'search by UIN');
+$wp = $alice->searchWhitePages(['uin' => 100002, 'online_only' => true]);
+check(count($wp) === 1 && $wp[0]['online'] === true, 'White Pages search');
+throws(InvalidArgumentException::class, fn () => $alice->searchWhitePages(['online_only' => true]), 'White Pages search without criteria');
 
 $alice->updateNotes('PHP test notes');
 $profile = $alice->profile(100001);

@@ -440,6 +440,20 @@ struct NameSearchArgs {
     nickname: String,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct WhitePagesArgs {
+    uin: Option<u32>,
+    nickname: String,
+    first_name: String,
+    last_name: String,
+    email: String,
+    city: String,
+    keyword: String,
+    online_only: bool,
+    everyone: bool,
+}
+
 #[derive(Deserialize)]
 struct NotesArg {
     notes: String,
@@ -662,6 +676,25 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
                     last_name: a.last_name,
                     nickname: a.nickname,
                 },
+            )
+            .await?
+        }
+        "search_white_pages" => {
+            let a: WhitePagesArgs = parse(args)?;
+            let uin = a.uin.map(uin).transpose()?.map(sdk::Uin::get);
+            search(
+                c,
+                sdk::SearchQuery::WhitePages(sdk::WhitePagesQuery {
+                    uin,
+                    nickname: a.nickname,
+                    first_name: a.first_name,
+                    last_name: a.last_name,
+                    email: a.email,
+                    city: a.city,
+                    keyword: a.keyword,
+                    online_only: a.online_only,
+                    everyone: a.everyone,
+                }),
             )
             .await?
         }

@@ -72,6 +72,8 @@ pub enum Request {
         /// E-mail.
         email: String,
     },
+    /// White Pages search: every set criterion must match.
+    SearchWhitePages(WhitePagesQuery),
     /// Find users by name; empty fields are ignored.
     SearchByName {
         /// First name.
@@ -138,6 +140,7 @@ impl Request {
             Self::SearchByUin { .. } => meta(icq::META_SEARCH_BY_UIN),
             Self::SearchByEmail { .. } => meta(icq::META_SEARCH_BY_EMAIL),
             Self::SearchByName { .. } => meta(icq::META_SEARCH_BY_DETAILS),
+            Self::SearchWhitePages(_) => meta(icq::META_SEARCH_WHITE_PAGES2),
             Self::SetPassword { .. } => meta(icq::META_SET_PASSWORD),
             Self::SetPermissions { .. } => meta(icq::META_SET_PERMISSIONS),
             Self::SetBasicInfo(_) => meta(icq::META_SET_BASIC_INFO),
@@ -165,6 +168,7 @@ impl Request {
                     .icq_string(last_name.as_bytes())
                     .icq_string(nickname.as_bytes());
             }
+            Self::SearchWhitePages(query) => query.encode(w),
             Self::SetPassword { password } => {
                 w.icq_string(password.0.as_bytes());
             }
@@ -185,6 +189,75 @@ impl Request {
                 w.icq_string(notes.as_bytes());
             }
         }
+    }
+}
+
+/// White Pages search criteria; empty strings are left out. The fields and
+/// their encoding are the ones jimmapp sends.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WhitePagesQuery {
+    /// Exact UIN.
+    pub uin: Option<u32>,
+    /// Nickname.
+    pub nickname: String,
+    /// First name.
+    pub first_name: String,
+    /// Last name.
+    pub last_name: String,
+    /// E-mail.
+    pub email: String,
+    /// Home city.
+    pub city: String,
+    /// A keyword; the server matches it against users' interests.
+    pub keyword: String,
+    /// Only users online now.
+    pub online_only: bool,
+    /// With no nickname set, ask for everyone: an empty nickname criterion.
+    pub everyone: bool,
+}
+
+impl WhitePagesQuery {
+    /// True when no criterion is set: no UIN, every text empty and not
+    /// `everyone`. `online_only` alone is not a criterion.
+    pub fn is_empty(&self) -> bool {
+        !self.everyone
+            && self.uin.is_none()
+            && [
+                &self.nickname,
+                &self.first_name,
+                &self.last_name,
+                &self.email,
+                &self.city,
+                &self.keyword,
+            ]
+            .iter()
+            .all(|s| s.is_empty())
+    }
+
+    fn encode(&self, w: &mut Writer) {
+        fn text(w: &mut Writer, kind: u16, value: &str, keep_empty: bool) {
+            if value.is_empty() && !keep_empty {
+                return;
+            }
+            let mut inner = Writer::new();
+            inner.icq_string(value.as_bytes());
+            let inner = inner.into_vec();
+            w.u16_le(kind)
+                .u16_le(u16::try_from(inner.len()).unwrap_or(u16::MAX))
+                .bytes(&inner);
+        }
+        if let Some(uin) = self.uin {
+            w.u16_le(icq::WP_TLV_UIN).u16_le(4).u32_le(uin);
+        }
+        text(w, icq::WP_TLV_NICKNAME, &self.nickname, self.everyone);
+        text(w, icq::WP_TLV_FIRST_NAME, &self.first_name, false);
+        text(w, icq::WP_TLV_LAST_NAME, &self.last_name, false);
+        text(w, icq::WP_TLV_EMAIL, &self.email, false);
+        text(w, icq::WP_TLV_CITY, &self.city, false);
+        text(w, icq::WP_TLV_KEYWORD, &self.keyword, false);
+        w.u16_le(icq::WP_TLV_ONLINE_ONLY)
+            .u16_le(1)
+            .u8(u8::from(self.online_only));
     }
 }
 
@@ -609,6 +682,54 @@ mod tests {
         assert_eq!(p.u16_le().unwrap(), icq::META_SHORT_INFO);
         assert_eq!(p.u32_le().unwrap(), 0x0102_0304);
         assert!(p.is_empty());
+    }
+
+    /// The same bytes jimmapp's `IcqMetaCodec.buildSearchPayload` writes.
+    #[test]
+    fn encodes_white_pages_like_jimmapp() {
+        let encode = |q: &WhitePagesQuery| {
+            let mut w = Writer::new();
+            q.encode(&mut w);
+            w.into_vec()
+        };
+        let everyone_in_kyiv = WhitePagesQuery {
+            city: "Kyiv".into(),
+            online_only: true,
+            everyone: true,
+            ..WhitePagesQuery::default()
+        };
+        assert_eq!(
+            encode(&everyone_in_kyiv),
+            [
+                &[0x54, 0x01, 3, 0, 1, 0, 0][..],
+                &[0x90, 0x01, 7, 0, 5, 0, b'K', b'y', b'i', b'v', 0],
+                &[0x30, 0x02, 1, 0, 1],
+            ]
+            .concat()
+        );
+        let by_uin_and_keyword = WhitePagesQuery {
+            uin: Some(100_002),
+            keyword: "go".into(),
+            ..WhitePagesQuery::default()
+        };
+        assert_eq!(
+            encode(&by_uin_and_keyword),
+            [
+                &[0x36, 0x01, 4, 0][..],
+                &100_002u32.to_le_bytes(),
+                &[0x26, 0x02, 5, 0, 3, 0, b'g', b'o', 0],
+                &[0x30, 0x02, 1, 0, 0],
+            ]
+            .concat()
+        );
+        assert!(
+            WhitePagesQuery {
+                online_only: true,
+                ..WhitePagesQuery::default()
+            }
+            .is_empty()
+        );
+        assert!(!everyone_in_kyiv.is_empty());
     }
 
     #[test]

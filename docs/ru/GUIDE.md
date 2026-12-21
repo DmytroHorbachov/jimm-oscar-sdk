@@ -67,7 +67,7 @@ let (client, mut events) = Client::connect(config, credentials).await?;
 |---|---|---|
 | `with_tls(true)` | выкл. | TLS (нужна фича `tls`) |
 | `with_initial_status(s)` | `Online` | статус сразу после входа |
-| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.7.1» | имя и версия клиента, которые видит сервер |
+| `with_client(ClientIdentity)` | «jimm-oscar-sdk 0.7.2» | имя и версия клиента, которые видит сервер |
 | `with_legacy_charset(c)` | `Windows1251` | кодировка старых клиентов (Jimm на J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 с | сколько ждать ответа на команду |
 | `with_keepalive_interval(d)` | 60 с | как часто слать пинг |
@@ -479,8 +479,30 @@ let hits = client.search(SearchQuery::Name {
 }).await?;
 ```
 
+Несколько условий сразу, как ищет jimmapp (White Pages): должны совпасть все
+заданные поля, пустые не передаются.
+
+```rust
+use oscar_client::WhitePagesQuery;
+
+let hits = client.search(SearchQuery::WhitePages(WhitePagesQuery {
+    first_name: "Боб".into(),
+    city: "Київ".into(),
+    online_only: true,
+    ..WhitePagesQuery::default()
+})).await?;
+// все подряд: без условий, но с `everyone: true`
+```
+
+Поля: `uin`, `nickname`, `first_name`, `last_name`, `email`, `city`,
+`keyword` (этот сервер сверяет его с интересами пользователей), `online_only`
+(сам по себе не условие) и `everyone`. Запрос без условий — это
+`Error::InvalidArgument`. В C-библиотеке и обёртках — `search_white_pages` /
+`SearchWhitePages` / `searchWhitePages`.
+
 Пустой результат — это `Ok(vec![])`, а не ошибка. По e-mail находятся только
-те, кто разрешил его показывать (`publish_email: true` в своей анкете). В `SearchHit` есть ник,
+те, кто разрешил его показывать (`publish_email: true` в своей анкете).
+Возраст в результате сервер считает по дате рождения. В `SearchHit` есть ник,
 имена, e-mail, пол, возраст, онлайн ли пользователь и нужна ли авторизация.
 
 Анкеты:
@@ -663,7 +685,8 @@ try await client.sendMessage(to: 100002, text: "Привет")
 - UIN — обычное число (`UInt32`), а не тип `Uin`;
 - `onEvent` вызывается в фоновом потоке, поэтому интерфейс обновляйте через
   главный поток;
-- поиск разбит на три метода: `searchByUin`, `searchByEmail`, `searchByName`;
+- поиск разбит на четыре метода: `searchByUin`, `searchByEmail`, `searchByName`
+  и `searchWhitePages(WhitePagesQuery(...))`;
 - `profile(uin)` возвращает плоскую запись со всеми полями анкеты; свою анкету
   меняют `updateBasicProfile(BasicProfile)` (ник, имя, фамилия, e-mail, город
   и остальные основные поля) и `updateNotes(text)`, разделы «дополнительно» и

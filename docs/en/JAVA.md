@@ -16,20 +16,20 @@ The jar is attached to each GitHub release (`jimm-oscar-<version>.jar`). Add
 it with JNA to the class path:
 
 ```sh
-java -cp jimm-oscar-0.7.1.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.7.2.jar:jna-5.17.0.jar:. MyBot
 ```
 
 With Maven, install the jar into the local repository and depend on it:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.7.1.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.7.2.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.7.1</version>
+  <version>0.7.2</version>
 </dependency>
 ```
 
@@ -101,7 +101,8 @@ The same set as PHP, with Java names: `setStatus(Status)`, `setIdle`,
 `removeGroup`, `requestAuthorization`, `respondAuthorization`,
 `preAuthorize`, `removeSelfFrom`, `addToList`, `removeFromList`,
 `setPrivacyMode`, `setAuthRequired`, `searchByUin`, `searchByEmail`,
-`searchByName`, `profile`, `updateBasicInfo`, `updateMoreInfo`,
+`searchByName`, `searchWhitePages(new WhitePagesQuery().city(…).onlineOnly(true))`,
+`profile`, `updateBasicInfo`, `updateMoreInfo`,
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
 `clearAvatar()`, `fetchAvatar`, `sendCustom(long, byte[], byte[])`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
 `setAwayMessage`, `fetchAwayMessage(long)` (String or null),

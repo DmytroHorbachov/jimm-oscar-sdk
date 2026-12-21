@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.1
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.2
 ```
 
 The library is looked for in this order:
@@ -130,6 +130,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `RequestAuthorization`, `RespondAuthorization`, `PreAuthorize`, `RemoveSelfFrom` | authorization |
 | `AddToList`, `RemoveFromList`, `SetPrivacyMode`, `SetAuthRequired` | privacy |
 | `SearchByUIN`, `SearchByEmail`, `SearchByName` | directory |
+| `SearchWhitePages(WhitePagesQuery{FirstName: "Bob", City: "Kyiv", OnlineOnly: true})` | several criteria at once, as jimmapp searches; `Everyone: true` for everyone; `Keyword` is matched against interests |
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | own profile |
 | `ChangePassword(password)` | 6–8 ASCII characters; needs TLS or `AllowPasswordChangeWithoutTLS` |

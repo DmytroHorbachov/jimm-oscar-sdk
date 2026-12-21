@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.1
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.2
 ```
 
 Библиотека ищется в таком порядке:
@@ -131,6 +131,7 @@ for ev, err := range client.Events(ctx) {
 | `RequestAuthorization`, `RespondAuthorization`, `PreAuthorize`, `RemoveSelfFrom` | авторизация |
 | `AddToList`, `RemoveFromList`, `SetPrivacyMode`, `SetAuthRequired` | приватность |
 | `SearchByUIN`, `SearchByEmail`, `SearchByName` | поиск |
+| `SearchWhitePages(WhitePagesQuery{FirstName: "Боб", City: "Київ", OnlineOnly: true})` | несколько условий сразу, как в jimmapp; `Everyone: true` — все подряд; `Keyword` сверяется с интересами |
 | `Profile(uin) (*Profile, error)` | `Basic`, `More`, `Work`, `Notes` |
 | `UpdateBasicInfo`, `UpdateMoreInfo`, `UpdateWorkInfo`, `UpdateNotes` | свой профиль |
 | `ChangePassword(password)` | 6–8 символов ASCII; нужен TLS или `AllowPasswordChangeWithoutTLS` |

@@ -16,7 +16,8 @@ use oscar_client::{
     AddContactOutcome, BasicInfo, Client, Config, Credentials, Error, Event, Events, ListKind,
     LoginFailureCode, MAX_AWAY_MESSAGE_BYTES, MAX_CUSTOM_BYTES, MAX_STATUS_TEXT_BYTES,
     MAX_X_STATUS_TITLE_BYTES, MessageKind, MoreInfo, Presence, PrivacyMode, ReconnectPolicy,
-    Roster, SearchQuery, Status, StatusRequest, TypingState, Uin, WorkInfo, XStatus,
+    Roster, SearchQuery, Status, StatusRequest, TypingState, Uin, WhitePagesQuery, WorkInfo,
+    XStatus,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -625,6 +626,59 @@ async fn extra_cases() {
         .await
         .expect("empty search");
     assert_eq!(nobody, Vec::new());
+
+    // White Pages, as jimmapp searches: several fields at once
+    let white_pages = |query: WhitePagesQuery| bob.search(SearchQuery::WhitePages(query));
+    let in_kyiv = white_pages(WhitePagesQuery {
+        first_name: "carol".into(),
+        city: "Київ".into(),
+        online_only: true,
+        ..WhitePagesQuery::default()
+    })
+    .await
+    .expect("search by name and city");
+    let hit = in_kyiv
+        .iter()
+        .find(|h| h.uin == carol_uin.get())
+        .unwrap_or_else(|| panic!("{in_kyiv:?}"));
+    assert!(hit.online, "{hit:?}");
+    // the server counts the age from the birth date
+    assert_eq!(hit.gender, 1);
+    assert!(hit.age >= 30, "{hit:?}");
+    let elsewhere = white_pages(WhitePagesQuery {
+        first_name: "carol".into(),
+        city: "Odesa".into(),
+        ..WhitePagesQuery::default()
+    })
+    .await
+    .expect("search, another city");
+    assert!(elsewhere.iter().all(|h| h.uin != carol_uin.get()));
+    let everyone = white_pages(WhitePagesQuery {
+        everyone: true,
+        ..WhitePagesQuery::default()
+    })
+    .await
+    .expect("everyone");
+    assert!(
+        everyone.iter().any(|h| h.uin == carol_uin.get()),
+        "{everyone:?}"
+    );
+    let by_keyword = white_pages(WhitePagesQuery {
+        uin: Some(carol_uin.get()),
+        keyword: "no-such-interest".into(),
+        ..WhitePagesQuery::default()
+    })
+    .await
+    .expect("search by keyword");
+    assert_eq!(by_keyword, Vec::new());
+    assert!(matches!(
+        white_pages(WhitePagesQuery {
+            online_only: true,
+            ..WhitePagesQuery::default()
+        })
+        .await,
+        Err(Error::InvalidArgument(_))
+    ));
 
     // -- authorization -------------------------------------------------------
     bob.pre_authorize(carol_uin).await.expect("pre-authorize");

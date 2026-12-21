@@ -262,6 +262,7 @@ UIN везде — целое число.
 | `searchByUin(int $uin): array` | поиск по UIN |
 | `searchByEmail(string $email): array` | поиск по e-mail; находит только тех, кто открыл e-mail в анкете |
 | `searchByName(string $first = '', string $last = '', string $nick = ''): array` | поиск по имени |
+| `searchWhitePages(array $query): array` | несколько условий сразу, как в jimmapp: `uin`, `nickname`, `first_name`, `last_name`, `email`, `city`, `keyword` (сверяется с интересами), `online_only`, `everyone` |
 | `profile(int $uin): array` | анкета: `basic`, `more`, `work`, `notes` |
 | `updateBasicInfo(array $basic)` | заменить основной раздел своей анкеты |
 | `updateMoreInfo(array $more)` | возраст, пол, день рождения, сайт |

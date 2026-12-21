@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2 — 2026-12-21
+
+- White Pages search, the one jimmapp uses: several criteria at once —
+  UIN, nickname, first and last name, e-mail, city, keyword (the server
+  matches it against interests), online only, and everyone. Rust
+  `SearchQuery::WhitePages(WhitePagesQuery { .. })`; C `search_white_pages`;
+  Go `SearchWhitePages`; Dart, Java, PHP, Kotlin and Swift
+  `searchWhitePages`. The request is byte for byte what jimmapp sends.
+  Results carry online, gender and age, as the other searches do.
+
 ## 0.7.1 — 2026-12-21
 
 - The `capabilities` connect option in the C library and every wrapper: an

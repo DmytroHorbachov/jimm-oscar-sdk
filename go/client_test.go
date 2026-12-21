@@ -199,6 +199,13 @@ func TestLive(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0]["uin"] != float64(100002) {
 		t.Fatalf("search: %v %v", hits, err)
 	}
+	wp, err := alice.SearchWhitePages(WhitePagesQuery{UIN: 100002, OnlineOnly: true})
+	if err != nil || len(wp) != 1 || wp[0]["online"] != true {
+		t.Fatalf("white pages: %v %v", wp, err)
+	}
+	if _, err := alice.SearchWhitePages(WhitePagesQuery{OnlineOnly: true}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("white pages without criteria: %v", err)
+	}
 
 	if err := alice.UpdateNotes("Go test notes"); err != nil {
 		t.Fatal(err)

@@ -1,4 +1,6 @@
-pub use oscar_proto::messages::icq::{BasicInfo, MoreInfo, SearchHit, ShortInfo, WorkInfo};
+pub use oscar_proto::messages::icq::{
+    BasicInfo, MoreInfo, SearchHit, ShortInfo, WhitePagesQuery, WorkInfo,
+};
 
 use super::Uin;
 
@@ -31,4 +33,7 @@ pub enum SearchQuery {
         /// Nickname.
         nickname: String,
     },
+    /// Several criteria at once (names, e-mail, city, keyword, online
+    /// only, everyone), as jimmapp searches; at least one must be set.
+    WhitePages(WhitePagesQuery),
 }

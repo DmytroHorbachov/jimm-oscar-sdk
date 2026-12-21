@@ -53,7 +53,7 @@ pub use config::{Config, Credentials, ReconnectPolicy};
 pub use domain::{
     AvatarId, BasicInfo, Contact, FullProfile, Group, InvalidUin, ListKind, Message, MessageKind,
     MoreInfo, OnlineInfo, Presence, PrivacyMode, Roster, SearchHit, SearchQuery, ShortInfo, Uin,
-    WorkInfo,
+    WhitePagesQuery, WorkInfo,
 };
 pub use error::{Error, Result};
 pub use event::{DisconnectReason, EVENT_QUEUE_LIMIT, Event, Events, StatusRequest, TypingState};

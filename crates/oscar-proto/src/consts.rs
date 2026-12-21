@@ -290,6 +290,24 @@ pub mod icq {
     pub const META_SEARCH_BY_UIN: u16 = 0x051F;
     /// Meta request: search by e-mail.
     pub const META_SEARCH_BY_EMAIL: u16 = 0x0529;
+    /// Meta request: White Pages search, criteria as TLVs.
+    pub const META_SEARCH_WHITE_PAGES2: u16 = 0x055F;
+    /// White Pages TLV: UIN, `u32` little-endian.
+    pub const WP_TLV_UIN: u16 = 0x0136;
+    /// White Pages TLV: first name.
+    pub const WP_TLV_FIRST_NAME: u16 = 0x0140;
+    /// White Pages TLV: last name.
+    pub const WP_TLV_LAST_NAME: u16 = 0x014A;
+    /// White Pages TLV: nickname.
+    pub const WP_TLV_NICKNAME: u16 = 0x0154;
+    /// White Pages TLV: e-mail.
+    pub const WP_TLV_EMAIL: u16 = 0x015E;
+    /// White Pages TLV: home city.
+    pub const WP_TLV_CITY: u16 = 0x0190;
+    /// White Pages TLV: a keyword matched against every profile text.
+    pub const WP_TLV_KEYWORD: u16 = 0x0226;
+    /// White Pages TLV: only users online now, `u8`.
+    pub const WP_TLV_ONLINE_ONLY: u16 = 0x0230;
 
     /// Meta reply: set basic info done.
     pub const META_REPLY_SET_BASIC_INFO: u16 = 0x0064;

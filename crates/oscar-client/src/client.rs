@@ -543,6 +543,14 @@ impl Client {
                     nickname,
                 }
             }
+            SearchQuery::WhitePages(query) => {
+                if query.is_empty() {
+                    return Err(Error::InvalidArgument(
+                        "search needs at least one criterion or everyone",
+                    ));
+                }
+                icq::Request::SearchWhitePages(query)
+            }
         };
         let legacy = self.legacy;
         let mut hits = Vec::new();

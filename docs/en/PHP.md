@@ -264,6 +264,7 @@ A UIN is always an integer.
 | `searchByUin(int $uin): array` | search by UIN |
 | `searchByEmail(string $email): array` | search by e-mail; finds only those who published their e-mail |
 | `searchByName(string $first = '', string $last = '', string $nick = ''): array` | search by name |
+| `searchWhitePages(array $query): array` | several criteria at once, as jimmapp searches: `uin`, `nickname`, `first_name`, `last_name`, `email`, `city`, `keyword` (matched against interests), `online_only`, `everyone` |
 | `profile(int $uin): array` | profile: `basic`, `more`, `work`, `notes` |
 | `updateBasicInfo(array $basic)` | replace the basic section of own profile |
 | `updateMoreInfo(array $more)` | age, gender, birthday, homepage |

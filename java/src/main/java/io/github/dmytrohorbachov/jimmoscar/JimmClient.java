@@ -406,6 +406,15 @@ public final class JimmClient implements AutoCloseable {
                 "last_name", nz(lastName), "nickname", nz(nickname)));
     }
 
+    /**
+     * Finds users matching every set criterion of {@code query} at once, as
+     * jimmapp searches.
+     */
+    @SuppressWarnings("unchecked")
+    public List<Map<String, Object>> searchWhitePages(WhitePagesQuery query) {
+        return (List<Map<String, Object>>) call("search_white_pages", query.toMap());
+    }
+
     /** Every section of a user's profile: basic, more, work, notes. */
     @SuppressWarnings("unchecked")
     public Map<String, Object> profile(long uin) {

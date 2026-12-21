@@ -378,6 +378,31 @@ func (c *Client) SearchByName(first, last, nickname string) ([]map[string]any, e
 	return out, err
 }
 
+// WhitePagesQuery is a search by several criteria at once, as jimmapp
+// searches. Zero values are left out; at least one criterion must be set,
+// or Everyone.
+type WhitePagesQuery struct {
+	UIN       uint32 `json:"uin,omitempty"`
+	Nickname  string `json:"nickname,omitempty"`
+	FirstName string `json:"first_name,omitempty"`
+	LastName  string `json:"last_name,omitempty"`
+	Email     string `json:"email,omitempty"`
+	City      string `json:"city,omitempty"`
+	// Keyword is matched against users' interests.
+	Keyword string `json:"keyword,omitempty"`
+	// OnlineOnly keeps only users online now; it is not a criterion alone.
+	OnlineOnly bool `json:"online_only,omitempty"`
+	// Everyone, with no Nickname, asks for everyone.
+	Everyone bool `json:"everyone,omitempty"`
+}
+
+// SearchWhitePages finds users matching every set criterion of q.
+func (c *Client) SearchWhitePages(q WhitePagesQuery) ([]map[string]any, error) {
+	var out []map[string]any
+	err := c.Call("search_white_pages", q, &out)
+	return out, err
+}
+
 // Profile is every section of a user's profile.
 type Profile struct {
 	Basic map[string]any `json:"basic"`

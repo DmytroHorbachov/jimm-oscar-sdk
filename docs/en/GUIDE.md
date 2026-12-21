@@ -68,7 +68,7 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.7.1" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.7.2" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
@@ -477,8 +477,30 @@ let hits = client.search(SearchQuery::Name {
 }).await?;
 ```
 
+Several criteria at once, as jimmapp searches (White Pages): every set field
+must match, empty ones are left out.
+
+```rust
+use oscar_client::WhitePagesQuery;
+
+let hits = client.search(SearchQuery::WhitePages(WhitePagesQuery {
+    first_name: "Bob".into(),
+    city: "Kyiv".into(),
+    online_only: true,
+    ..WhitePagesQuery::default()
+})).await?;
+// everyone: no criteria but `everyone: true`
+```
+
+Fields: `uin`, `nickname`, `first_name`, `last_name`, `email`, `city`,
+`keyword` (this server matches it against users' interests), `online_only`
+(not a criterion alone) and `everyone`. A query with nothing set is
+`Error::InvalidArgument`. In the C library and the wrappers it is
+`search_white_pages` / `SearchWhitePages` / `searchWhitePages`.
+
 An empty result is `Ok(vec![])`, not an error. Search by e-mail finds only
-users who allowed showing it (`publish_email: true` in their profile).
+users who allowed showing it (`publish_email: true` in their profile). The
+age in a hit is counted by the server from the birth date.
 `SearchHit` has the nickname, names, e-mail, gender, age, whether the user is
 online and whether authorization is needed.
 
@@ -663,8 +685,8 @@ Differences from the Rust API:
 - a UIN is a plain number (`UInt32`), not the `Uin` type;
 - `onEvent` is called on a background thread, so update the UI through the
   main thread;
-- search is split into three methods: `searchByUin`, `searchByEmail`,
-  `searchByName`;
+- search is split into four methods: `searchByUin`, `searchByEmail`,
+  `searchByName` and `searchWhitePages(WhitePagesQuery(...))`;
 - `profile(uin)` returns a flat record with every profile field; your own
   profile is changed with `updateBasicProfile(BasicProfile)` (nickname, names,
   e-mail, city and the other basic fields) and `updateNotes(text)`, the "more"
