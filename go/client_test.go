@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -72,9 +73,16 @@ func TestLive(t *testing.T) {
 	if _, err := Connect(host, uint16(port), 100002, "pw100002", &Options{ClientProfile: "nope"}); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("unknown profile: %v", err)
 	}
+	var calls [16]byte
+	copy(calls[:], "JimmVoiceCalls01")
+	const callsHex = "4a696d6d566f69636543616c6c733031"
+	hasCalls := func(p *Presence) bool {
+		return p != nil && slices.Contains(p.Capabilities, callsHex)
+	}
 	bob, err := Connect(host, uint16(port), 100002, "pw100002", &Options{
 		InitialStatus: StatusAway,
 		ClientProfile: "qip_2005",
+		Capabilities:  [][16]byte{calls},
 		StatusText:    "из Go",
 		XStatus:       Int(5),
 		AwayMessage:   "отошёл из Go",
@@ -135,8 +143,8 @@ func TestLive(t *testing.T) {
 	if err := alice.WatchPresence(100002); err != nil {
 		t.Fatal(err)
 	}
-	if ev := waitFor(alice, func(e Event) bool { return e.Type == EventPresenceChanged && e.UIN == 100002 }); ev == nil || !ev.Presence.Online {
-		t.Fatalf("watched presence: %+v", ev)
+	if ev := waitFor(alice, func(e Event) bool { return e.Type == EventPresenceChanged && e.UIN == 100002 }); ev == nil || !ev.Presence.Online || !hasCalls(ev.Presence) {
+		t.Fatalf("watched presence, with bob's own capability: %+v", ev)
 	}
 	if err := bob.SetStatusText("снова из Go"); err != nil {
 		t.Fatal(err)
@@ -146,6 +154,15 @@ func TestLive(t *testing.T) {
 	}
 	if err := bob.SetXStatus(Int(36)); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("x-status 36: %v", err)
+	}
+	// clearing the mood sends the capabilities again: bob's own one stays
+	if ev := waitFor(alice, func(e Event) bool {
+		return e.Type == EventPresenceChanged && e.UIN == 100002 && e.Presence.XStatus == nil
+	}); ev == nil || !hasCalls(ev.Presence) {
+		t.Fatalf("own capability after the mood changed: %+v", ev)
+	}
+	if _, err := Connect(host, uint16(port), 100003, "pw100003", &Options{Capabilities: make([][16]byte, 17)}); !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("17 capabilities: %v", err)
 	}
 
 	text := "Привет из Go 👋 " + strconv.FormatInt(time.Now().UnixNano(), 36)

@@ -332,8 +332,14 @@ Event::CustomReceived { from, capability, payload, id } if capability == CALLS =
 - At most `MAX_CUSTOM_BYTES` (8000) bytes, and the SDK does not split. Larger
   data the app splits itself, as jimmapp does with call signals.
 - The server relay and Xtraz capabilities belong to the SDK and are refused.
-- To let others see that your client understands a capability, announce it
-  with `ClientProfile::capabilities`.
+- Announce the capabilities your client understands, so others know whom
+  to offer the feature: in Rust push them to `config.profile.capabilities`
+  before connecting; in the C library and the wrappers pass the
+  `capabilities` connect option (at most `MAX_OWN_CAPABILITIES`, 16). Others
+  see them in the contact's presence (`OnlineInfo::capabilities`, in JSON
+  `presence.capabilities` as hex). They stay when the status or mood changes.
+- Start a capability with your app's name (`Jimm…`, `MyApp…`): two apps with
+  the same one would take each other's data for their own.
 - A read receipt is then your own data that names a message by its `msg.id`.
 
 In the C library and the wrappers the capability is 32 hex digits and the

@@ -100,6 +100,7 @@ $client = Client::connect($host, $port, $uin, $password, [
     'legacy_charset' => 'windows1251',   // кодировка старых клиентов: windows1251 | latin1
     'allow_password_change_without_tls' => false, // changePassword() без TLS шлёт пароль открытым текстом
     'client_profile' => 'jimm',          // каким клиентом представляться: ключ из Client::clientProfiles()
+    'capabilities' => ['MyAppCalls00001'], // свои 16-байтные метки приложения, до 16 (см. sendCustom)
     'status_text' => 'на море',          // текстовый статус сразу после входа
     'x_status' => 10,                    // x-статус (настроение) 0–35, см. Client::xStatuses()
     'x_status_title' => 'Слушаю',        // заголовок и описание x-статуса для тех, кто спросит
@@ -195,6 +196,7 @@ $client = Client::connect($host, $port, $uin, $password, [
     'status_text' => 'на море',  // или null
     'x_status' => ['id' => 10, 'label' => 'Listening to music'], // или null
     'client' => ['name' => 'QIP', 'version' => '8095'],         // или null, если не понять
+    'capabilities' => ['094613494c7f11d18222444553540000', /* … */], // что объявил клиент, hex
 ]
 ```
 

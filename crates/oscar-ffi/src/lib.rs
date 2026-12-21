@@ -233,6 +233,11 @@ pub struct ConnectOptions {
     /// See [`client_profiles`].
     #[uniffi(default = None)]
     pub client_profile: Option<String>,
+    /// The application's own capabilities, 16 bytes each, announced on top
+    /// of the profile's, at most 16: tells other clients what this one
+    /// understands (see [`JimmClient::send_custom`]).
+    #[uniffi(default = [])]
+    pub capabilities: Vec<Vec<u8>>,
     /// Status text from sign-on on.
     #[uniffi(default = "")]
     pub status_text: String,
@@ -272,6 +277,7 @@ impl std::fmt::Debug for ConnectOptions {
                 &self.allow_password_change_without_tls,
             )
             .field("client_profile", &self.client_profile)
+            .field("capabilities", &self.capabilities.len())
             .field("status_text", &self.status_text)
             .field("x_status", &self.x_status)
             .field("away_message", &self.away_message)
@@ -338,6 +344,8 @@ pub struct PresenceInfo {
     pub x_status: Option<XStatusInfo>,
     /// The contact's client, when it can be told.
     pub client: Option<ClientInfo>,
+    /// Capabilities the contact's client announced, 16 bytes each.
+    pub capabilities: Vec<Vec<u8>>,
 }
 
 /// X-status title and description, from [`JimmClient::fetch_x_status_text`].
@@ -430,6 +438,7 @@ impl From<sdk::Presence> for PresenceInfo {
                 status_text: None,
                 x_status: None,
                 client: None,
+                capabilities: Vec::new(),
             },
             sdk::Presence::Online(info) => Self {
                 online: true,
@@ -443,6 +452,7 @@ impl From<sdk::Presence> for PresenceInfo {
                     name: c.name,
                     version: c.version,
                 }),
+                capabilities: info.capabilities.iter().map(|c| c.to_vec()).collect(),
             },
         }
     }
@@ -1082,6 +1092,20 @@ impl JimmClient {
                     message: format!("unknown client_profile {key:?}"),
                 })?;
             config = config.with_profile(preset.profile());
+        }
+        if options.capabilities.len() > sdk::MAX_OWN_CAPABILITIES {
+            return Err(SdkError::InvalidArgument {
+                message: "too many capabilities: at most 16".to_owned(),
+            });
+        }
+        for capability in options.capabilities {
+            let capability: [u8; 16] =
+                capability
+                    .try_into()
+                    .map_err(|_| SdkError::InvalidArgument {
+                        message: "a capability must be 16 bytes".to_owned(),
+                    })?;
+            config.profile.capabilities.push(capability);
         }
         config = config
             .with_status_text(options.status_text)

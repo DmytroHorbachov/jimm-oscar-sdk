@@ -53,6 +53,7 @@ final class Client
      *     fetch_offline_messages?: bool,
      *     allow_password_change_without_tls?: bool,
      *     client_profile?: string,
+     *     capabilities?: list<string>,
      *     status_text?: string,
      *     x_status?: int,
      *     away_message?: string,
@@ -60,7 +61,10 @@ final class Client
      *     x_status_description?: string,
      *     roster_cache?: string,
      * } $options client_profile is a key from clientProfiles(), e.g.
-     *     'qip_2005' (default: Jimm); x_status is a mood id, 0 to 35;
+     *     'qip_2005' (default: Jimm); capabilities are the application's own
+     *     16-byte tags such as 'JimmVoiceCalls01', at most 16, announced so
+     *     other clients know what this one understands (they see them in
+     *     presence `capabilities` as hex); x_status is a mood id, 0 to 35;
      *     away_message is given to those who ask while away; x_status_title
      *     and x_status_description to clients that ask while a mood is set;
      *     roster_cache is what rosterCache() returned in an earlier run: if
@@ -78,6 +82,17 @@ final class Client
         }
         if (isset($options['roster_cache'])) {
             $options['roster_cache'] = base64_encode($options['roster_cache']);
+        }
+        if (isset($options['capabilities'])) {
+            $options['capabilities'] = array_map(
+                static function (string $tag): string {
+                    if (strlen($tag) !== 16) {
+                        throw new InvalidArgumentException('invalid_argument', 'a capability must be 16 bytes');
+                    }
+                    return bin2hex($tag);
+                },
+                array_values($options['capabilities']),
+            );
         }
         $reply = Native::connect([
             'host' => $host,

@@ -71,6 +71,12 @@ type Options struct {
 	// ClientProfile is the client to present as, a key from
 	// ClientProfiles such as "qip_2005"; empty means Jimm.
 	ClientProfile string `json:"client_profile,omitempty"`
+	// Capabilities are the application's own 16-byte tags, announced on top
+	// of the profile's, at most 16: they tell other clients what this one
+	// understands, such as calls sent with SendCustom. Others see them in
+	// Presence.Capabilities. Start a tag with the application's name so it
+	// does not clash with another application's.
+	Capabilities [][16]byte `json:"-"`
 	// StatusText is shown from sign-on on.
 	StatusText string `json:"status_text,omitempty"`
 	// XStatus is the mood id (0 to 35) shown from sign-on on; nil for none.
@@ -137,6 +143,9 @@ type Presence struct {
 	XStatus *XStatus `json:"x_status"`
 	// Client is the contact's client, nil if it cannot be told.
 	Client *ClientInfo `json:"client"`
+	// Capabilities the contact's client announced, 32 hex digits each:
+	// compare with hex.EncodeToString(tag[:]).
+	Capabilities []string `json:"capabilities"`
 }
 
 // Group is a contact-list group.

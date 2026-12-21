@@ -29,6 +29,12 @@ pub const MAX_MESSAGE_BYTES: usize = 8000;
 /// message carries; split larger data yourself.
 pub const MAX_CUSTOM_BYTES: usize = 8000;
 
+/// Most capabilities of its own an application may announce on top of its
+/// client profile (the `capabilities` connect option of the C library and
+/// the wrappers). Clients send a few dozen at most; more only bloats every
+/// presence update.
+pub const MAX_OWN_CAPABILITIES: usize = 16;
+
 /// Longest status text, in bytes of UTF-8. The server keeps no more.
 pub const MAX_STATUS_TEXT_BYTES: usize = oscar_proto::consts::bart::MAX_STATUS_TEXT;
 

@@ -24,7 +24,7 @@ Python.
 | Statuses | Status text, x-status (36 mood icons, as in Jimm, QIP and Miranda) with its title and description, and away message. Set your own and read contacts', from the server or straight from their QIP, Miranda or Jimm. An event tells you who read yours |
 | Clients | Detects a contact's client (QIP, Miranda, Jimm, ICQ 6, Kopete, …). Presents itself as Jimm or one of 15 presets |
 | Messages | Send and receive, including UTF-16, emoji and cp1251 from old clients. Delivery acks, "typing…", auto-replies, and messages that old clients relay through the server. Every message has an id (its OSCAR cookie) that sender and recipient both see, to build read receipts or edits on |
-| Your own data | `send_custom`: your app's own bytes under its own 16-byte tag, for calls, read receipts or anything else, in the same channel 2 form jimmapp uses |
+| Your own data | `send_custom`: your app's own bytes under its own 16-byte tag, for calls, read receipts or anything else, in the same channel 2 form jimmapp uses. Announce your tags with the `capabilities` option and see others' in their presence, so each side knows what the other understands |
 | Offline | Offline messages fetched after sign-on, then deleted on the server |
 | Authorization | Request, reply, "you were added", pre-authorization, remove yourself from someone's list |
 | Privacy | Ignore list, visible and invisible lists, privacy modes, "authorization required", web aware |

@@ -221,6 +221,8 @@ pub struct Presence {
     pub status_text: Option<String>,
     pub x_status: Option<XStatus>,
     pub client: Option<ClientInfo>,
+    /// Capabilities the contact's client announced, 32 hex digits each.
+    pub capabilities: Vec<String>,
 }
 
 /// Extended status (mood).
@@ -261,6 +263,7 @@ impl From<sdk::Presence> for Presence {
                     name: c.name,
                     version: c.version,
                 }),
+                capabilities: info.capabilities.iter().map(|c| hex(c)).collect(),
             },
             sdk::Presence::Offline => Self {
                 online: false,
@@ -271,6 +274,7 @@ impl From<sdk::Presence> for Presence {
                 status_text: None,
                 x_status: None,
                 client: None,
+                capabilities: Vec::new(),
             },
         }
     }

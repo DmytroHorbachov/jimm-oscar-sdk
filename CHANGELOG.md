@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- The `capabilities` connect option in the C library and every wrapper: an
+  application's own 16-byte tags (at most 16), announced on top of the client
+  profile, so other clients know what this one understands, such as calls
+  sent with `send_custom`. Until now only Rust could announce them. They stay
+  when the status or mood changes. In Go `Options.Capabilities`, Dart
+  `ConnectOptions(capabilities:)`, Java `Options.capabilities(...)`, PHP
+  `'capabilities' => [...]`, Kotlin and Swift `ConnectOptions.capabilities`.
+- Presence in JSON and in Kotlin and Swift now carries `capabilities`: what
+  the contact's client announced (hex in JSON, bytes in Kotlin and Swift).
+  Rust had it as `OnlineInfo::capabilities`; the other languages could not
+  see it.
+
 ## 0.7.0 — 2026-12-21
 
 - `send_custom(to, capability, payload)` and `Event::CustomReceived`: an

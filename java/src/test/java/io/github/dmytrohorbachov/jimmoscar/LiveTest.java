@@ -92,6 +92,7 @@ public final class LiveTest {
         try (JimmClient alice = JimmClient.connect(host, port, 100001, "pw100001", null);
              JimmClient bob = JimmClient.connect(host, port, 100002, "pw100002",
                      new Options().initialStatus(Status.AWAY).clientProfile("miranda")
+                             .capabilities("JimmVoiceCalls01".getBytes(java.nio.charset.StandardCharsets.US_ASCII))
                              .statusText("из Java").xStatus(5)
                              .awayMessage("отошёл из Java").xStatusText("Думаю", "о Java"))) {
             check(alice.uin() == 100001 && bob.uin() == 100002, "both accounts signed on");
@@ -116,8 +117,10 @@ public final class LiveTest {
             bob.preAuthorize(100001);
             bob.searchByUin(100001);
             alice.watchPresence(100002);
-            check(waitFor(alice, e -> "presence_changed".equals(e.type()) && e.uin() == 100002) != null,
-                    "presence of a user who is not a contact");
+            Event watched = waitFor(alice, e -> "presence_changed".equals(e.type()) && e.uin() == 100002);
+            check(watched != null, "presence of a user who is not a contact");
+            check(String.valueOf(watched.getObject("presence").get("capabilities"))
+                    .contains("4a696d6d566f69636543616c6c733031"), "own capability seen by others");
             bob.setStatusText("снова из Java");
             bob.setXStatus(null);
             throwsKind(ErrorKind.INVALID_ARGUMENT, () -> bob.setXStatus(36), "x-status 36");

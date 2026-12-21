@@ -102,6 +102,7 @@ $client = Client::connect($host, $port, $uin, $password, [
     'legacy_charset' => 'windows1251',   // charset of old clients: windows1251 | latin1
     'allow_password_change_without_tls' => false, // changePassword() without TLS sends it in clear text
     'client_profile' => 'jimm',          // which client to present as: a key from Client::clientProfiles()
+    'capabilities' => ['MyAppCalls00001'], // your app's own 16-byte tags, at most 16 (see sendCustom)
     'status_text' => 'at the sea',       // status text right after sign-on
     'x_status' => 10,                    // mood 0–35, see Client::xStatuses()
     'x_status_title' => 'Listening',     // x-status title and description, for clients that ask
@@ -197,6 +198,7 @@ The `presence` shape:
     'status_text' => 'at the sea', // or null
     'x_status' => ['id' => 10, 'label' => 'Listening to music'], // or null
     'client' => ['name' => 'QIP', 'version' => '8095'],         // or null if unknown
+    'capabilities' => ['094613494c7f11d18222444553540000', /* … */], // what the client announced, hex
 ]
 ```
 

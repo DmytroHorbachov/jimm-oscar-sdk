@@ -126,6 +126,11 @@ struct ConnectOptions {
     allow_password_change_without_tls: bool,
     /// Preset key, see `KnownClient::key`.
     client_profile: Option<String>,
+    /// The application's own capabilities, 32 hex digits each, announced on
+    /// top of the profile's: tells other clients what this one understands
+    /// (see `send_custom`).
+    #[serde(default)]
+    capabilities: Vec<String>,
     #[serde(default)]
     status_text: String,
     x_status: Option<u8>,
@@ -168,6 +173,15 @@ pub fn connect(options: &str) -> Result<Value> {
         let preset = sdk::KnownClient::from_key(&key)
             .ok_or_else(|| ApiError::invalid("unknown client_profile"))?;
         config = config.with_profile(preset.profile());
+    }
+    if o.capabilities.len() > sdk::MAX_OWN_CAPABILITIES {
+        return Err(ApiError::invalid("too many capabilities: at most 16"));
+    }
+    for capability in &o.capabilities {
+        config
+            .profile
+            .capabilities
+            .push(json::decode_capability(capability)?);
     }
     config = config
         .with_status_text(o.status_text)

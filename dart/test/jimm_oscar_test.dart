@@ -58,9 +58,10 @@ void main() {
 
     final alice = await JimmClient.connect(host, port, 100001, 'pw100001');
     final bob = await JimmClient.connect(host, port, 100002, 'pw100002',
-        const ConnectOptions(
+        ConnectOptions(
             initialStatus: Status.away,
             clientProfile: 'qip_infium',
+            capabilities: [ascii.encode('JimmVoiceCalls01')],
             statusText: 'из Dart',
             xStatus: 5,
             awayMessage: 'отошёл из Dart',
@@ -90,7 +91,8 @@ void main() {
     await bob.preAuthorize(100001);
     await bob.searchByUin(100001);
     await alice.watchPresence([100002]);
-    await waitFor(alice, (e) => e.type == EventType.presenceChanged && e.uin == 100002);
+    final watched = await waitFor(alice, (e) => e.type == EventType.presenceChanged && e.uin == 100002);
+    expect((watched.data['presence'] as Map)['capabilities'], contains('4a696d6d566f69636543616c6c733031'));
     await bob.setStatusText('снова из Dart');
     await bob.setXStatus(null);
     await expectLater(bob.setXStatus(36), kind(ErrorKind.invalidArgument));

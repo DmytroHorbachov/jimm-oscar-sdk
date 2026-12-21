@@ -80,12 +80,14 @@ online and keeps up to 10 000 unread events (then the oldest are dropped and
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
 autoReconnect:, requestTimeout:, fetchOfflineMessages:,
-allowPasswordChangeWithoutTls:, clientProfile:, statusText:, xStatus:,
+allowPasswordChangeWithoutTls:, clientProfile:, capabilities:, statusText:, xStatus:,
 xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; null keeps the library default (as in
 [GO.md](GO.md#options)). Use TLS outside a test setup. `clientProfile` is a
 `key` from `JimmOscar.clientProfiles()`, `xStatus` an id 0–35 from
 `JimmOscar.xStatuses()`, `rosterCache` what `client.rosterCache()` returned
-in an earlier run.
+in an earlier run. `capabilities` are your app's own 16-byte tags (at most
+16), such as `ascii.encode('MyAppCalls00001')`: others see them in the
+presence `capabilities` as hex and know what your client understands.
 
 ## Events
 

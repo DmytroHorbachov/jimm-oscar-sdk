@@ -87,6 +87,7 @@ for ev, err := range client.Events(ctx) {
 | `FetchOfflineMessages` | `true` | загружать офлайн-сообщения после входа |
 | `AllowPasswordChangeWithoutTLS` | `false` | разрешить `ChangePassword` без TLS, когда новый пароль идёт открытым текстом |
 | `ClientProfile` | Jimm | каким клиентом представляться: `Key` из `jimmoscar.ClientProfiles()`, например `qip_2005` |
+| `Capabilities` | нет | свои 16-байтные метки приложения (`[][16]byte`, до 16): по ним другие узнают, что понимает ваш клиент; они видят их в `Presence.Capabilities` в hex |
 | `StatusText` | пусто | текстовый статус после входа |
 | `XStatus` | нет | x-статус 0–35 после входа; задаётся через `jimmoscar.Int(10)`; список — `jimmoscar.XStatuses()` |
 | `XStatusTitle`, `XStatusDescription` | пусто | заголовок и описание x-статуса для тех, кто спросит |

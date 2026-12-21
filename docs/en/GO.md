@@ -86,6 +86,7 @@ loaded, `Load` with another path returns `ErrInvalidArgument`.
 | `FetchOfflineMessages` | `true` | download offline messages after sign-on |
 | `AllowPasswordChangeWithoutTLS` | `false` | let `ChangePassword` run without TLS, sending the new password in clear text |
 | `ClientProfile` | Jimm | which client to present as: a `Key` from `jimmoscar.ClientProfiles()`, e.g. `qip_2005` |
+| `Capabilities` | none | your app's own 16-byte tags (`[][16]byte`, at most 16), announced so others know what your client understands; they see them in `Presence.Capabilities` as hex |
 | `StatusText` | empty | status text after sign-on |
 | `XStatus` | none | mood id 0–35 after sign-on; set with `jimmoscar.Int(10)`; list: `jimmoscar.XStatuses()` |
 | `XStatusTitle`, `XStatusDescription` | empty | x-status title and description, for clients that ask |

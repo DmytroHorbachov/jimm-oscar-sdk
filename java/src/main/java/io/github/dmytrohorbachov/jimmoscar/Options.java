@@ -73,6 +73,30 @@ public final class Options {
         return this;
     }
 
+    /**
+     * The application's own 16-byte tags, announced on top of the profile's,
+     * at most 16, such as {@code "JimmVoiceCalls01".getBytes(US_ASCII)}. They
+     * tell other clients what this one understands (calls sent with
+     * {@link JimmClient#sendCustom}, for one); others see them in the presence
+     * {@code capabilities} as hex. Start a tag with the application's name so
+     * it does not clash with another application's.
+     */
+    public Options capabilities(byte[]... tags) {
+        java.util.List<String> hex = new java.util.ArrayList<>();
+        for (byte[] tag : tags) {
+            if (tag.length != 16) {
+                throw new IllegalArgumentException("a capability must be 16 bytes");
+            }
+            StringBuilder s = new StringBuilder(32);
+            for (byte b : tag) {
+                s.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            }
+            hex.add(s.toString());
+        }
+        values.put("capabilities", hex);
+        return this;
+    }
+
     /** Status text from sign-on on. */
     public Options statusText(String text) {
         values.put("status_text", text);

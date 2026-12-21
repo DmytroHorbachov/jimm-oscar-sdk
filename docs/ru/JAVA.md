@@ -77,7 +77,9 @@ try (JimmClient client = JimmClient.connect("127.0.0.1", 5190, 100001,
 `new Options()` с цепочкой сеттеров: `tls`, `initialStatus`, `clientName`,
 `legacyCharset` (`windows1251` или `latin1`), `autoReconnect`,
 `requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`,
-`clientProfile` (`key` из `JimmClient.clientProfiles()`), `statusText`,
+`clientProfile` (`key` из `JimmClient.clientProfiles()`),
+`capabilities(byte[]...)` (свои 16-байтные метки приложения, до 16; другие
+видят их в `capabilities` присутствия в hex), `statusText`,
 `xStatus` (0–35, список — `JimmClient.xStatuses()`), `xStatusText(title,
 description)`, `awayMessage`, `rosterCache(byte[])`.
 Незаданные значения берутся по умолчанию из библиотеки (см.

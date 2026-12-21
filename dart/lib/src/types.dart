@@ -72,6 +72,7 @@ class ConnectOptions {
     this.fetchOfflineMessages,
     this.allowPasswordChangeWithoutTls,
     this.clientProfile,
+    this.capabilities,
     this.statusText,
     this.xStatus,
     this.awayMessage,
@@ -97,6 +98,14 @@ class ConnectOptions {
   /// Client to present as: a key from [JimmOscar.clientProfiles], such as
   /// `qip_2005`. Default: Jimm.
   final String? clientProfile;
+
+  /// The application's own 16-byte tags, announced on top of the profile's,
+  /// at most 16, such as `ascii.encode('JimmVoiceCalls01')`. They tell other
+  /// clients what this one understands (calls sent with
+  /// [JimmClient.sendCustom], for one); others see them in the presence
+  /// `capabilities` as hex. Start a tag with the application's name so it
+  /// does not clash with another application's.
+  final List<List<int>>? capabilities;
 
   /// Status text from sign-on on.
   final String? statusText;
@@ -127,6 +136,10 @@ class ConnectOptions {
         if (fetchOfflineMessages != null) 'fetch_offline_messages': fetchOfflineMessages,
         if (allowPasswordChangeWithoutTls != null) 'allow_password_change_without_tls': allowPasswordChangeWithoutTls,
         if (clientProfile != null) 'client_profile': clientProfile,
+        if (capabilities != null)
+          'capabilities': [
+            for (final c in capabilities!) c.map((b) => (b & 0xff).toRadixString(16).padLeft(2, '0')).join(),
+          ],
         if (statusText != null) 'status_text': statusText,
         if (xStatus != null) 'x_status': xStatus,
         if (awayMessage != null) 'away_message': awayMessage,

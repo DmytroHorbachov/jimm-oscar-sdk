@@ -38,13 +38,18 @@ func Connect(host string, port uint16, uin uint32, password string, opts *Option
 	if opts == nil {
 		opts = &Options{}
 	}
+	capabilities := make([]string, len(opts.Capabilities))
+	for i, c := range opts.Capabilities {
+		capabilities[i] = hex.EncodeToString(c[:])
+	}
 	args := struct {
-		Host     string `json:"host"`
-		Port     uint16 `json:"port"`
-		UIN      uint32 `json:"uin"`
-		Password string `json:"password"`
+		Host         string   `json:"host"`
+		Port         uint16   `json:"port"`
+		UIN          uint32   `json:"uin"`
+		Password     string   `json:"password"`
+		Capabilities []string `json:"capabilities,omitempty"`
 		*Options
-	}{host, port, uin, password, opts}
+	}{host, port, uin, password, capabilities, opts}
 
 	var out struct {
 		Handle uint64 `json:"handle"`

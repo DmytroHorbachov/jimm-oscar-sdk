@@ -81,12 +81,14 @@ await client.close();
 
 `ConnectOptions(tls:, initialStatus:, clientName:, legacyCharset:,
 autoReconnect:, requestTimeout:, fetchOfflineMessages:,
-allowPasswordChangeWithoutTls:, clientProfile:, statusText:, xStatus:,
+allowPasswordChangeWithoutTls:, clientProfile:, capabilities:, statusText:, xStatus:,
 xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` оставляет значение библиотеки по умолчанию (см.
 [GO.md](GO.md#настройки)). Вне тестового стенда включайте TLS.
 `clientProfile` — `key` из `JimmOscar.clientProfiles()`, `xStatus` — номер
 0–35 из `JimmOscar.xStatuses()`, `rosterCache` — то, что вернул
-`client.rosterCache()` в прошлый запуск.
+`client.rosterCache()` в прошлый запуск. `capabilities` — свои 16-байтные
+метки приложения (до 16), например `ascii.encode('MyAppCalls00001')`: другие
+видят их в `capabilities` присутствия в hex и знают, что понимает ваш клиент.
 
 ## События
 

@@ -82,6 +82,7 @@ $alice = Client::connect($host, $port, 100001, 'pw100001');
 $bob = Client::connect($host, $port, '100002', 'pw100002', [
     'initial_status' => Status::Away,
     'client_profile' => 'icq_6',
+    'capabilities' => ['JimmVoiceCalls01'],
     'status_text' => 'из PHP',
     'x_status' => 5,
     'away_message' => 'отошёл из PHP',
@@ -108,6 +109,7 @@ $bob->searchByUin(100001);
 $alice->watchPresence([100002]);
 $seen = waitFor($alice, fn ($e) => $e['type'] === 'presence_changed' && $e['uin'] === 100002);
 check($seen !== null && $seen['presence']['online'] === true, 'presence of a user who is not a contact');
+check(in_array(bin2hex('JimmVoiceCalls01'), $seen['presence']['capabilities'], true), 'own capability seen by others');
 $bob->setStatusText('снова из PHP');
 $bob->setXStatus(null);
 throws(InvalidArgumentException::class, fn () => $bob->setXStatus(36), 'x-status 36');

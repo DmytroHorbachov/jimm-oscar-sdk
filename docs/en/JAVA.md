@@ -76,7 +76,9 @@ events (then the oldest are dropped and `events_dropped` says how many).
 `new Options()` with chained setters: `tls`, `initialStatus`, `clientName`,
 `legacyCharset` (`windows1251` or `latin1`), `autoReconnect`,
 `requestTimeoutMs`, `fetchOfflineMessages`, `allowPasswordChangeWithoutTls`,
-`clientProfile` (a `key` from `JimmClient.clientProfiles()`), `statusText`,
+`clientProfile` (a `key` from `JimmClient.clientProfiles()`),
+`capabilities(byte[]...)` (your app's own 16-byte tags, at most 16; others
+see them in the presence `capabilities` as hex), `statusText`,
 `xStatus` (0–35, list: `JimmClient.xStatuses()`), `xStatusText(title,
 description)`, `awayMessage`, `rosterCache(byte[])`.
 Unset values keep the library defaults (as in [GO.md](GO.md#options)). Use
