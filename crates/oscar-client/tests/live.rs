@@ -150,6 +150,9 @@ async fn full_scenario() {
     assert_eq!(contact.group_id, friends);
 
     // -- messages ------------------------------------------------------------
+    // sign-on alone moved bytes both ways
+    let (alice_before, bob_before) = (alice.traffic(), bob.traffic());
+    assert!(alice_before.bytes_sent > 0 && alice_before.bytes_received > 0);
     let sent_id = alice
         .send_message(bob_uin, "Привет, Bob 👋")
         .await
@@ -170,6 +173,10 @@ async fn full_scenario() {
     })
     .await;
     assert_eq!(acked, sent_id);
+    // the message counts on both sides: at least its text went each way
+    let text_len = "Привет, Bob 👋".len() as u64;
+    assert!(alice.traffic().bytes_sent >= alice_before.bytes_sent + text_len);
+    assert!(bob.traffic().bytes_received >= bob_before.bytes_received + text_len);
 
     // -- the application's own data -------------------------------------------
     let signal = br#"{"type":"offer","sdp":"v=0"}"#.to_vec();

@@ -206,6 +206,9 @@ func TestLive(t *testing.T) {
 	if _, err := alice.SearchWhitePages(WhitePagesQuery{OnlineOnly: true}); !errors.Is(err, ErrInvalidArgument) {
 		t.Fatalf("white pages without criteria: %v", err)
 	}
+	if tr, err := alice.Traffic(); err != nil || tr.BytesSent == 0 || tr.BytesReceived == 0 {
+		t.Fatalf("traffic %+v: %v", tr, err)
+	}
 
 	if err := alice.UpdateNotes("Go test notes"); err != nil {
 		t.Fatal(err)

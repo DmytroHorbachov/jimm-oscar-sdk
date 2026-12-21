@@ -28,6 +28,7 @@ Python.
 | Offline | Offline messages fetched after sign-on, then deleted on the server |
 | Authorization | Request, reply, "you were added", pre-authorization, remove yourself from someone's list |
 | Privacy | Ignore list, visible and invisible lists, privacy modes, "authorization required", web aware |
+| Traffic | `traffic()`: bytes sent and received over the network, every connection and reconnect, TLS included. The app stores and shows them |
 | Directory and profile | Search by UIN, e-mail or name, or by several criteria at once (White Pages: names, e-mail, city, keyword, online only, everyone), as jimmapp searches. Short and full profiles, editing your own, changing the password |
 | Avatars | Upload or remove your own, download contacts' |
 
@@ -117,7 +118,7 @@ Build and setup: [docs/en/BINDINGS.md](docs/en/BINDINGS.md#ios-and-macos).
 ```yaml
 dependencies:
   jimm_oscar_flutter:
-    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.7.3 }
+    git: { url: https://github.com/DmytroHorbachov/jimm-oscar-sdk, path: flutter, ref: v0.7.4 }
 ```
 
 ```dart
@@ -140,7 +141,7 @@ without Flutter: [`dart/example/echo_bot.dart`](dart/example/echo_bot.dart).
 
 ```toml
 [dependencies]
-oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.7.3" }
+oscar-client = { git = "https://github.com/DmytroHorbachov/jimm-oscar-sdk", tag = "v0.7.4" }
 tokio = { version = "1", features = ["full"] }
 ```
 
@@ -178,7 +179,7 @@ foreach ($client->events() as $event) {
 }
 ```
 
-Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.3`) and Java
+Go (`go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.4`) and Java
 work the same way. Guides: [PHP](docs/en/PHP.md), [Go](docs/en/GO.md),
 [Java](docs/en/JAVA.md). Examples: [`php/examples`](php/examples/echo_bot.php),
 [`go/examples`](go/examples/echobot/main.go) and
@@ -243,9 +244,9 @@ Go: `Options{Capabilities: [][16]byte{tag}}`, `SendCustom(to, tag, payload)`,
 ## Versions
 
 Releases follow [semver](https://semver.org) for 0.x: a patch release
-(0.7.2 → 0.7.3) never breaks code that built before; a minor release
+(0.7.2 → 0.7.4) never breaks code that built before; a minor release
 (0.7 → 0.8) may, and its [CHANGELOG](CHANGELOG.md) section says what under
-**Breaking**. Pin a tag (`ref: v0.7.3`, `@v0.7.3`) rather than a branch.
+**Breaking**. Pin a tag (`ref: v0.7.4`, `@v0.7.4`) rather than a branch.
 
 ## Documentation
 

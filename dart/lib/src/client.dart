@@ -207,6 +207,14 @@ class JimmClient {
   /// [ConnectOptions.rosterCache].
   Future<Uint8List> rosterCache() async => base64Decode((await call('roster_cache'))! as String);
 
+  /// Bytes sent and received since [connect], over every connection and
+  /// reconnect, TLS included. Storing and showing them is up to the app; for
+  /// one session, subtract the value read at sign-on.
+  Future<({int bytesSent, int bytesReceived})> traffic() async {
+    final t = (await call('traffic'))! as Map<String, Object?>;
+    return (bytesSent: t['bytes_sent']! as int, bytesReceived: t['bytes_received']! as int);
+  }
+
   /// Reports idle time; [Duration.zero] clears it.
   Future<void> setIdle(Duration idle) => call('set_idle', {'seconds': idle.inSeconds});
 

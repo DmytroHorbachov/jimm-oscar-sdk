@@ -47,7 +47,7 @@ mod transport;
 pub use client::{
     AddContactOutcome, Client, MAX_AWAY_MESSAGE_BYTES, MAX_CUSTOM_BYTES, MAX_MESSAGE_BYTES,
     MAX_OWN_CAPABILITIES, MAX_STATUS_TEXT_BYTES, MAX_X_STATUS_DESCRIPTION_BYTES,
-    MAX_X_STATUS_TITLE_BYTES,
+    MAX_X_STATUS_TITLE_BYTES, Traffic,
 };
 pub use config::{Config, Credentials, ReconnectPolicy};
 pub use domain::{

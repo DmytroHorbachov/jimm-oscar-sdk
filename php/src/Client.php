@@ -250,6 +250,18 @@ final class Client
         return $this->call('fetch_x_status_text', ['uin' => $uin]);
     }
 
+    /**
+     * Bytes sent and received since connect, over every connection and
+     * reconnect, TLS included. Storing and showing them is up to the app; for
+     * one session, subtract the value read at sign-on.
+     *
+     * @return array{bytes_sent: int, bytes_received: int}
+     */
+    public function traffic(): array
+    {
+        return $this->call('traffic');
+    }
+
     /** The contact list as bytes to keep for the next run; see the roster_cache option. */
     public function rosterCache(): string
     {

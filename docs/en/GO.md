@@ -15,7 +15,7 @@ time with `dlopen`, so building a Go program does not need the library.
 ## Installation
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.3
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.4
 ```
 
 The library is looked for in this order:
@@ -118,6 +118,7 @@ one of the `Event*` constants. The fields per type are the same as in
 | `SetXStatusText(title, description)`, `SetAwayMessage(text)` | x-status text and away message, see [PHP.md](PHP.md#methods) |
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | a contact's away message and x-status text; `nil` if none or no answer in 5 s. Event `EventStatusRequested` (`UIN`, `What`) tells who read yours |
 | `RosterCache() ([]byte, error)` | the contact list for `Options.RosterCache` |
+| `Traffic() (Traffic, error)` | bytes sent and received since `Connect` (`BytesSent`, `BytesReceived`), every connection and reconnect, TLS included |
 | `SendMessage(to, text)` | send a message; up to 8000 bytes on the wire |
 | `SendCustom(to, capability [16]byte, payload) (string, error)` | send your app's own data (calls, read receipts); the recipient gets `EventCustom` with `Capability` (hex) and `Payload` ([GUIDE.md](GUIDE.md#your-own-data)) |
 | `SendMessageWithID(to, text) (string, error)` | the same, and returns the message id (16 hex digits) that the recipient sees as `Event.ID` |

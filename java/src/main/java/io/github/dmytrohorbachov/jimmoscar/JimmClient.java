@@ -260,6 +260,18 @@ public final class JimmClient implements AutoCloseable {
         return Base64.getDecoder().decode((String) call("roster_cache", null));
     }
 
+    /**
+     * Bytes sent and received since connect, over every connection and
+     * reconnect, TLS included. Storing and showing them is up to the app; for
+     * one session, subtract the value read at sign-on.
+     */
+    @SuppressWarnings("unchecked")
+    public Traffic traffic() {
+        Map<String, Object> t = (Map<String, Object>) call("traffic", null);
+        return new Traffic(((Number) t.get("bytes_sent")).longValue(),
+                ((Number) t.get("bytes_received")).longValue());
+    }
+
     /** Reports idle time; 0 clears it. */
     public void setIdle(long seconds) {
         call("set_idle", args("seconds", seconds));

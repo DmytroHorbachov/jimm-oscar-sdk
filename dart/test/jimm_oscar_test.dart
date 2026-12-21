@@ -119,6 +119,9 @@ void main() {
     final wp = await alice.searchWhitePages(uin: 100002, onlineOnly: true);
     expect(wp.single['online'], true);
     await expectLater(alice.searchWhitePages(onlineOnly: true), kind(ErrorKind.invalidArgument));
+    final traffic = await alice.traffic();
+    expect(traffic.bytesSent, greaterThan(0));
+    expect(traffic.bytesReceived, greaterThan(0));
 
     await alice.updateNotes('Dart test notes');
     expect((await alice.profile(100001))['notes'], 'Dart test notes');

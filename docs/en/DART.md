@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.7.3
+      ref: v0.7.4
 ```
 
 Android needs the `INTERNET` permission; the plugin's manifest adds it.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.7.3
+      ref: v0.7.4
 ```
 
 and point it to `libjimm_oscar_c` (from the GitHub release or `php/lib/`):
@@ -112,7 +112,7 @@ type: [PHP.md](PHP.md#events).
 `updateNotes`, `changePassword`, `setAvatar`, `clearAvatar`, `fetchAvatar`, `sendCustom`,
 `setStatusText`, `setXStatus`, `setXStatusText`, `setAwayMessage`,
 `fetchAwayMessage` (`String?`), `fetchXStatusText` (map or null),
-`rosterCache`, `call`, `close`. Descriptions and limits: [PHP.md](PHP.md#methods).
+`rosterCache`, `traffic` (bytes sent and received since connect), `call`, `close`. Descriptions and limits: [PHP.md](PHP.md#methods).
 
 ## Errors
 

@@ -1,5 +1,10 @@
 //! FLAP connections over TCP or TLS.
 
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -7,7 +12,7 @@ use oscar_proto::flap::{self, Channel, Frame};
 use oscar_proto::messages::Outgoing;
 use oscar_proto::snac::{self, Header};
 use oscar_proto::tlv::TlvList;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
 
 use crate::error::{Error, Result};
@@ -18,18 +23,88 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Stream for T {}
 
 pub(crate) type BoxStream = Box<dyn Stream>;
 
-/// Opens a TCP (and, if asked, TLS) connection.
+/// Bytes a client sent and received over TCP, TLS included, on every
+/// connection it opened.
+#[derive(Debug, Default)]
+pub(crate) struct Traffic {
+    sent: AtomicU64,
+    received: AtomicU64,
+}
+
+impl Traffic {
+    /// Bytes sent and received so far.
+    pub(crate) fn get(&self) -> (u64, u64) {
+        (
+            self.sent.load(Ordering::Relaxed),
+            self.received.load(Ordering::Relaxed),
+        )
+    }
+}
+
+/// A TCP stream that adds what passes through it to [`Traffic`].
+struct Counted {
+    tcp: TcpStream,
+    traffic: Arc<Traffic>,
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let poll = Pin::new(&mut self.tcp).poll_read(cx, buf);
+        let read = buf.filled().len() - before;
+        if read > 0 {
+            self.traffic
+                .received
+                .fetch_add(read as u64, Ordering::Relaxed);
+        }
+        poll
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let poll = Pin::new(&mut self.tcp).poll_write(cx, buf);
+        if let Poll::Ready(Ok(n)) = poll {
+            self.traffic.sent.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        poll
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_shutdown(cx)
+    }
+}
+
+/// Opens a TCP (and, if asked, TLS) connection whose bytes count in
+/// `traffic`.
 pub(crate) async fn connect(
     host: &str,
     port: u16,
     tls: bool,
     timeout: Duration,
+    traffic: &Arc<Traffic>,
 ) -> Result<BoxStream> {
     let tcp = tokio::time::timeout(timeout, TcpStream::connect((host, port)))
         .await
         .map_err(|_| Error::Timeout)??;
     tcp.set_nodelay(true)?;
     enable_keepalive(&tcp);
+    let tcp = Counted {
+        tcp,
+        traffic: Arc::clone(traffic),
+    };
     if tls {
         return wrap_tls(host, tcp).await;
     }
@@ -56,8 +131,7 @@ fn enable_keepalive(tcp: &TcpStream) {
 }
 
 #[cfg(feature = "tls")]
-async fn wrap_tls(host: &str, tcp: TcpStream) -> Result<BoxStream> {
-    use std::sync::Arc;
+async fn wrap_tls(host: &str, tcp: Counted) -> Result<BoxStream> {
     use tokio_rustls::TlsConnector;
     use tokio_rustls::rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 
@@ -84,7 +158,7 @@ async fn wrap_tls(host: &str, tcp: TcpStream) -> Result<BoxStream> {
 
 #[cfg(not(feature = "tls"))]
 #[allow(clippy::unused_async)]
-async fn wrap_tls(_: &str, _: TcpStream) -> Result<BoxStream> {
+async fn wrap_tls(_: &str, _: Counted) -> Result<BoxStream> {
     Err(Error::Tls("built without the `tls` feature".into()))
 }
 

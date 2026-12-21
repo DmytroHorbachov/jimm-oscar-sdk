@@ -4,6 +4,14 @@ Versions follow [semver](https://semver.org) for 0.x: a patch release does
 not break code that built before, a minor release may. What breaks is listed
 under **Breaking** in the release's section.
 
+## 0.7.4 — 2026-12-21
+
+- `traffic()`: bytes a client sent and received since `connect`, over every
+  connection (login server, main connection, reconnects), counted below TLS
+  as they go over the network. The SDK only counts; storing and showing the
+  numbers is the app's job. Rust `Client::traffic() -> Traffic`; C
+  `traffic`; Go `Traffic()`; Dart, Java, PHP, Kotlin and Swift `traffic()`.
+
 ## 0.7.3 — 2026-12-21
 
 - Dart and Flutter: cancelling an `events()` subscription while no events

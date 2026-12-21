@@ -16,20 +16,20 @@ Jar прикреплён к каждому релизу на GitHub (`jimm-oscar
 Добавьте его вместе с JNA в class path:
 
 ```sh
-java -cp jimm-oscar-0.7.3.jar:jna-5.17.0.jar:. MyBot
+java -cp jimm-oscar-0.7.4.jar:jna-5.17.0.jar:. MyBot
 ```
 
 С Maven установите jar в локальный репозиторий и подключите зависимость:
 
 ```sh
-mvn install:install-file -Dfile=jimm-oscar-0.7.3.jar -DpomFile=java/pom.xml
+mvn install:install-file -Dfile=jimm-oscar-0.7.4.jar -DpomFile=java/pom.xml
 ```
 
 ```xml
 <dependency>
   <groupId>io.github.dmytrohorbachov</groupId>
   <artifactId>jimm-oscar</artifactId>
-  <version>0.7.3</version>
+  <version>0.7.4</version>
 </dependency>
 ```
 
@@ -107,7 +107,7 @@ description)`, `awayMessage`, `rosterCache(byte[])`.
 `updateWorkInfo`, `updateNotes`, `changePassword`, `setAvatar(byte[])`,
 `clearAvatar()`, `fetchAvatar`, `sendCustom(long, byte[], byte[])`, `setStatusText`, `setXStatus(Integer)`, `setXStatusText`,
 `setAwayMessage`, `fetchAwayMessage(long)` (String или null),
-`fetchXStatusText(long)` (Map или null), `rosterCache()`,
+`fetchXStatusText(long)` (Map или null), `rosterCache()`, `traffic()`,
 `call(method, args)`, `close()`. Описания и ограничения — в
 [PHP.md](PHP.md#методы).
 

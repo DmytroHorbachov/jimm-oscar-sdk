@@ -16,7 +16,7 @@
 ## Установка
 
 ```sh
-go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.3
+go get github.com/DmytroHorbachov/jimm-oscar-sdk/go@v0.7.4
 ```
 
 Библиотека ищется в таком порядке:
@@ -119,6 +119,7 @@ for ev, err := range client.Events(ctx) {
 | `SetXStatusText(title, description)`, `SetAwayMessage(text)` | описание x-статуса и away-сообщение, см. [PHP.md](PHP.md#методы) |
 | `FetchAwayMessage(uin) (*string, error)`, `FetchXStatusText(uin) (*XStatusText, error)` | away-сообщение и описание x-статуса контакта; `nil`, если нет или нет ответа за 5 с. Событие `EventStatusRequested` (`UIN`, `What`) — кто прочитал ваши |
 | `RosterCache() ([]byte, error)` | контакт-лист для `Options.RosterCache` |
+| `Traffic() (Traffic, error)` | сколько байт отправлено и принято после `Connect` (`BytesSent`, `BytesReceived`), все соединения и переподключения, с TLS |
 | `SendMessage(to, text)` | отправить сообщение; до 8000 байт в закодированном виде |
 | `SendCustom(to, capability [16]byte, payload) (string, error)` | отправить свои данные приложения (звонки, подтверждения прочтения); получатель получит `EventCustom` с `Capability` (hex) и `Payload` ([GUIDE.md](GUIDE.md#свои-данные)) |
 | `SendMessageWithID(to, text) (string, error)` | то же и возвращает id сообщения (16 шестнадцатеричных цифр), который получатель видит в `Event.ID` |

@@ -769,6 +769,15 @@ pub struct Profile {
     pub notes: String,
 }
 
+/// Bytes a client sent and received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Traffic {
+    /// Bytes sent.
+    pub bytes_sent: u64,
+    /// Bytes received.
+    pub bytes_received: u64,
+}
+
 /// White Pages search criteria; empty strings are left out.
 #[derive(Debug, Clone, Default, uniffi::Record)]
 pub struct WhitePagesQuery {
@@ -1179,6 +1188,16 @@ impl JimmClient {
     /// Own UIN.
     pub fn uin(&self) -> u32 {
         self.inner.uin().get()
+    }
+
+    /// Bytes sent and received since connect, over every connection and
+    /// reconnect; TLS counted as it goes over the network.
+    pub fn traffic(&self) -> Traffic {
+        let t = self.inner.traffic();
+        Traffic {
+            bytes_sent: t.bytes_sent,
+            bytes_received: t.bytes_received,
+        }
     }
 
     /// Signs off.

@@ -68,7 +68,7 @@ password it returns `Error::LoginRefused`.
 |---|---|---|
 | `with_tls(true)` | off | TLS (needs the `tls` feature) |
 | `with_initial_status(s)` | `Online` | status right after sign-on |
-| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.7.3" | client name and version the server sees |
+| `with_client(ClientIdentity)` | "jimm-oscar-sdk 0.7.4" | client name and version the server sees |
 | `with_legacy_charset(c)` | `Windows1251` | charset of old clients (Jimm on J2ME, QIP 2005) |
 | `with_request_timeout(d)` | 20 s | how long to wait for a command's answer |
 | `with_keepalive_interval(d)` | 60 s | how often to send a ping |
@@ -607,6 +607,22 @@ let config = Config::new(host, port).with_reconnect(ReconnectPolicy::disabled())
 On phones, call `disconnect()` when the app goes to the background and
 `connect()` again when it returns. Push notifications about messages come from
 the jimm server, not from the SDK.
+
+### Traffic
+
+`client.traffic()` gives the bytes sent and received since `connect`, over
+every connection: the login server, the main connection and each reconnect.
+TLS is counted as it goes over the network; TCP/IP headers are not. The SDK
+only counts: storing totals between runs and showing them is the app's job.
+For one session, keep the value read at sign-on and subtract it.
+
+```rust
+let t = client.traffic();
+println!("sent {} B, received {} B", t.bytes_sent, t.bytes_received);
+```
+
+Wrappers: Go `Traffic()`, Dart `traffic()` (a record `bytesSent`,
+`bytesReceived`), Java `traffic()`, PHP `traffic()`, C `traffic`.
 
 ## 13. Errors
 

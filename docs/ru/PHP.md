@@ -239,6 +239,7 @@ UIN везде — целое число.
 | `fetchAwayMessage(int $uin): ?string` | away-сообщение контакта: с сервера, затем у его клиента; `null`, если нет или нет ответа за 5 с |
 | `fetchXStatusText(int $uin): ?array` | `title` и `description` контакта, спрашивается у его клиента; `null`, если нет или нет ответа за 5 с |
 | `rosterCache(): string` | контакт-лист в байтах для опции `roster_cache` |
+| `traffic(): array` | `['bytes_sent' => int, 'bytes_received' => int]` после connect, все соединения и переподключения, с TLS |
 | `Client::clientProfiles(): array` | пресеты клиентов: `key`, `name` (без подключения) |
 | `Client::xStatuses(): array` | все x-статусы: `id`, `label` (без подключения) |
 | `sendMessage(int $to, string $text): string` | возвращает id сообщения (см. `id` в [событиях](#события)); отправить сообщение: до 8000 байт в кодировке отправки, то есть ~8000 латинских букв или ~4000 символов кириллицы; длиннее — `InvalidArgumentException` |

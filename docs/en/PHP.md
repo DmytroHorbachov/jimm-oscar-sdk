@@ -241,6 +241,7 @@ A UIN is always an integer.
 | `fetchAwayMessage(int $uin): ?string` | a contact's away message: from the server, then from their client; `null` if none or no answer in 5 s |
 | `fetchXStatusText(int $uin): ?array` | a contact's `title` and `description`, asked from their client; `null` if none or no answer in 5 s |
 | `rosterCache(): string` | the contact list as bytes for the `roster_cache` option |
+| `traffic(): array` | `['bytes_sent' => int, 'bytes_received' => int]` since connect, every connection and reconnect, TLS included |
 | `Client::clientProfiles(): array` | client presets: `key`, `name` (no connection needed) |
 | `Client::xStatuses(): array` | every mood: `id`, `label` (no connection needed) |
 | `sendMessage(int $to, string $text): string` | returns the message id (see `id` in [events](#events)); send a message: up to 8000 bytes as encoded on the wire, that is ~8000 Latin letters or ~4000 Cyrillic characters; longer gives `InvalidArgumentException` |

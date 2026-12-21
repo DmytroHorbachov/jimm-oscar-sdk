@@ -579,6 +579,10 @@ async fn dispatch(c: &sdk::Client, method: &str, args: &str) -> Result<Value> {
         }
         "roster" => to_value(json::Roster::from(&c.roster().await?))?,
         "roster_cache" => json!(json::encode_bytes(&c.roster().await?.to_cache())),
+        "traffic" => {
+            let t = c.traffic();
+            json!({"bytes_sent": t.bytes_sent, "bytes_received": t.bytes_received})
+        }
         "add_contact" => {
             let a: AddContactArgs = parse(args)?;
             let outcome = c

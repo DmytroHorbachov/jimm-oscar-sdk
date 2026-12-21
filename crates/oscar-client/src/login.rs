@@ -62,7 +62,14 @@ async fn run_sign_on(
     let (bos_address, cookie) = authenticate(config, credentials).await?;
     let (host, port) = split_address(&bos_address, config)?;
     debug!(%host, port, "connecting to BOS");
-    let stream = transport::connect(&host, port, config.tls, config.connect_timeout).await?;
+    let stream = transport::connect(
+        &host,
+        port,
+        config.tls,
+        config.connect_timeout,
+        &config.traffic,
+    )
+    .await?;
     let mut conn = Connection::new(stream, config.request_timeout);
     conn.expect_hello().await?;
     conn.writer
@@ -81,6 +88,7 @@ async fn authenticate(config: &Config, credentials: &Credentials) -> Result<(Str
         config.port,
         config.tls,
         config.connect_timeout,
+        &config.traffic,
     )
     .await?;
     let mut conn = Connection::new(stream, config.request_timeout);

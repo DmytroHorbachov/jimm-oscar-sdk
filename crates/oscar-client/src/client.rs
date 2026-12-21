@@ -85,6 +85,17 @@ pub struct Client {
     timeout: Duration,
     legacy: oscar_proto::LegacyCharset,
     password_change_allowed: bool,
+    traffic: Arc<crate::transport::Traffic>,
+}
+
+/// Bytes a client sent and received, see [`Client::traffic`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Traffic {
+    /// Bytes sent.
+    pub bytes_sent: u64,
+    /// Bytes received.
+    pub bytes_received: u64,
 }
 
 impl Client {
@@ -93,7 +104,10 @@ impl Client {
     /// Fails if the server is unreachable or refuses the password; after this
     /// returns, network failures are handled by reconnecting in the
     /// background (see [`crate::ReconnectPolicy`]).
-    pub async fn connect(config: Config, credentials: Credentials) -> Result<(Self, Events)> {
+    pub async fn connect(mut config: Config, credentials: Credentials) -> Result<(Self, Events)> {
+        // a config cloned for another client must not share its counters
+        config.traffic = Arc::default();
+        let traffic = Arc::clone(&config.traffic);
         let (command_tx, command_rx) = mpsc::channel(256);
         let (event_tx, events) = crate::event::queue(crate::event::EVENT_QUEUE_LIMIT);
         let uin = credentials.uin;
@@ -115,6 +129,7 @@ impl Client {
             timeout,
             legacy,
             password_change_allowed,
+            traffic,
         };
         Ok((client, events))
     }
@@ -122,6 +137,19 @@ impl Client {
     /// Own UIN.
     pub const fn uin(&self) -> Uin {
         self.uin
+    }
+
+    /// Bytes this client sent and received since [`Client::connect`], over
+    /// every connection: the login server, the main connection and each
+    /// reconnect. TLS is counted as it goes over the network; TCP/IP
+    /// headers are not. Storing and showing the numbers is up to the app:
+    /// for a per-session figure, subtract the value read at sign-on.
+    pub fn traffic(&self) -> Traffic {
+        let (bytes_sent, bytes_received) = self.traffic.get();
+        Traffic {
+            bytes_sent,
+            bytes_received,
+        }
     }
 
     /// Sends a command and waits for its result.

@@ -148,6 +148,8 @@ public final class LiveTest {
             check(hits.size() == 1 && Long.valueOf(100002).equals(hits.get(0).get("uin")), "search by UIN");
             List<Map<String, Object>> wp = alice.searchWhitePages(new WhitePagesQuery().uin(100002).onlineOnly(true));
             check(wp.size() == 1 && Boolean.TRUE.equals(wp.get(0).get("online")), "White Pages search");
+            Traffic traffic = alice.traffic();
+            check(traffic.bytesSent() > 0 && traffic.bytesReceived() > 0, "traffic counted: " + traffic);
 
             alice.updateNotes("Java test notes");
             check("Java test notes".equals(alice.profile(100001).get("notes")), "profile round trip");

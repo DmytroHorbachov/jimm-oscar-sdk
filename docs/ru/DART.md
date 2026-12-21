@@ -20,7 +20,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: flutter
-      ref: v0.7.3
+      ref: v0.7.4
 ```
 
 На Android нужно разрешение `INTERNET`, его добавляет манифест плагина.
@@ -34,7 +34,7 @@ dependencies:
     git:
       url: https://github.com/DmytroHorbachov/jimm-oscar-sdk
       path: dart
-      ref: v0.7.3
+      ref: v0.7.4
 ```
 
 и укажите путь к `libjimm_oscar_c` (из релиза на GitHub или из `php/lib/`):
@@ -113,7 +113,7 @@ xStatusTitle:, xStatusDescription:, awayMessage:, rosterCache:)`; `null` ост�
 `updateNotes`, `changePassword`, `setAvatar`, `clearAvatar`, `fetchAvatar`, `sendCustom`,
 `setStatusText`, `setXStatus`, `setXStatusText`, `setAwayMessage`,
 `fetchAwayMessage` (`String?`), `fetchXStatusText` (Map или null),
-`rosterCache`, `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
+`rosterCache`, `traffic` (сколько байт отправлено и принято после connect), `call`, `close`. Описания и ограничения — в [PHP.md](PHP.md#методы).
 
 ## Ошибки
 

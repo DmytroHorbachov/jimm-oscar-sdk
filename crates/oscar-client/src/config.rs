@@ -64,6 +64,8 @@ pub struct Config {
     pub initial_x_status_text: XStatusText,
     /// Contact list kept from an earlier run, see [`Roster::to_cache`].
     pub roster_cache: Option<Roster>,
+    /// Byte counters of the client's connections; a client gets fresh ones.
+    pub(crate) traffic: std::sync::Arc<crate::transport::Traffic>,
 }
 
 impl Config {
@@ -89,6 +91,7 @@ impl Config {
             initial_away_message: String::new(),
             initial_x_status_text: XStatusText::default(),
             roster_cache: None,
+            traffic: std::sync::Arc::default(),
         }
     }
 

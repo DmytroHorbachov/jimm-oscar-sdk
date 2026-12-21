@@ -218,6 +218,21 @@ func (c *Client) RosterCache() ([]byte, error) {
 	return cache, nil
 }
 
+// Traffic is what a client sent and received over the network.
+type Traffic struct {
+	BytesSent     uint64 `json:"bytes_sent"`
+	BytesReceived uint64 `json:"bytes_received"`
+}
+
+// Traffic returns the bytes sent and received since Connect, over every
+// connection and reconnect, TLS included. Storing and showing them is up to
+// the app; for one session, subtract the value read at sign-on.
+func (c *Client) Traffic() (Traffic, error) {
+	var t Traffic
+	err := c.Call("traffic", nil, &t)
+	return t, err
+}
+
 // SetIdle reports idle time; 0 clears it.
 func (c *Client) SetIdle(seconds uint32) error {
 	return c.Call("set_idle", m{"seconds": seconds}, nil)
